@@ -5,7 +5,7 @@ repository's history. -->
 # Phase 2: the primal-dual method relaxed
 
 - Files: those of phase1-tuning.md, the greyscale tuning images as libjpeg-turbo encoded them: TV on all 48, TGV on the 24 of the first image of each kind. The weights of `unround.decode.Settings`.
-- The method is the relaxed one of docs/math.md, 5, with the ratio of the steps $\tau/\sigma$ and the relaxation $\rho$.
+- The method is the relaxed one of docs/MATH.md, 5, with the ratio of the steps $\tau/\sigma$ and the relaxation $\rho$.
 - References: TV with $\tau/\sigma = 30$, $\rho = 1.5$, 8000 iterations; TGV with $\tau/\sigma = 3$, $\rho = 1.9$, 12000 iterations.
 - Stopping where the gap per sample first falls within a tolerance changes the result, against the reference's last point. A tolerance is acceptable when, over the files, the change of the PSNR of the binary64 result is at most 0.001 dB in the median and 0.005 dB in the 90th percentile, and that of the SSIM of its 8-bit samples at most 1e-05 and 5e-05; every file has to reach it, and the references have to tell it: their median last gap per sample at most 1/10 of it. The largest changes are shown.
 - NumPy 2.5.3, SciPy 1.18.1, scikit-image 0.26.0.

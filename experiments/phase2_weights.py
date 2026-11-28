@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
 """Phase 2: the weights of the model, chosen for the quantization.
 
-    python experiments/phase2_weights.py --rust rust/target/release [--data data] [--workers 10]
+    python experiments/phase2_weights.py --rust target/release [--data data] [--workers 10]
         [--cache data/phase2/weights] [--out experiments/results] [stage ...]
 
 The reconstructions are the reference implementation's, through the package's binding
 (experiments/common.py). The files are the tuning images of scripts/test_images.py, as
 libjpeg-turbo encoded them unless a stage says otherwise. The model is TV with
 alpha = 1 unless a stage says otherwise: only mu / alpha shapes the least point
-(docs/math.md, 4.1 and 4.2). Each run stops as the package's defaults did when these runs
-were made (STOPS; docs/math.md, 6.5, has chosen them again since). The stages:
+(docs/MATH.md, 4.1 and 4.2). Each run stops as the package's defaults did when these runs
+were made (STOPS; docs/MATH.md, 6.5, has chosen them again since). The stages:
 
   grid     The synthetic greyscale images (48 files), with the data term's centres the
            MMSE ones or the middles of the intervals, the weights mu / Q^2, and mu of
@@ -163,12 +168,12 @@ def standard(path: Path) -> npt.NDArray[np.uint8]:
 
 def solve(run: Run) -> dict[str, Any]:
     """Solves a file with the run's model and weights, and measures the result against the original."""
-    from unround import jpegio, native  # noqa: PLC0415
+    from unround import jpeg, native  # noqa: PLC0415
     from unround.settings import PdhgOptions, Settings  # noqa: PLC0415
 
     case = run.case
     data = case.jpeg.read_bytes()
-    image = jpegio.read(data)
+    image = jpeg.read(data)
     ratio, relaxation, tolerance, most = STOPS[run.model]
     # One thread to a run: the runs go in parallel, one to a process.
     stop = PdhgOptions(iterations=most, tolerance=tolerance, step_ratio=ratio, relaxation=relaxation, threads=1)
@@ -180,7 +185,7 @@ def solve(run: Run) -> dict[str, Any]:
     original = common.read_original(case.original)
     base = standard(case.jpeg)
     eight = measures.quantize(decoded.picture)
-    table = image.components[0].quant_table.astype(np.float64)
+    table = image.components[0].levels()[1].astype(np.float64)
     measured = {
         "psnr": measures.psnr(original, decoded.picture),
         "psnr_8": measures.psnr(original, eight),
@@ -669,7 +674,7 @@ def report(cache: Path, out: Path) -> None:
         "- TV with $\\alpha = 1$ unless a section says otherwise, the weights $\\mu / Q^2$ and no weight on DC, "
         "stopped as the package's defaults did then (TV: $\\tau/\\sigma = 30$, $\\rho = 1.9$, a gap per sample of "
         "$2 \\cdot 10^{-4}$, at most 20000 iterations; TGV: 10, 1.9, $10^{-2}$, 10000); the data term's centres "
-        "the MMSE ones or the middles of the intervals (docs/math.md, 2.2 and 4.1).",
+        "the MMSE ones or the middles of the intervals (docs/MATH.md, 2.2 and 4.1).",
         "- The measures are those of the 8-bit result, rounded and clamped as the standard decoder's (libjpeg-turbo, "
         "through Pillow), against the original; of colour files, of RGB, the SSIM the mean over R, G and B.",
         f"- The reference implementation, {native.version()}; NumPy {np.__version__}, scikit-image "

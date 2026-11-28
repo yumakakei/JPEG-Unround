@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The blue-noise matrix of the ordered dither (docs/math.md, 10), and the source files that hold it.
+"""The blue-noise matrix of the ordered dither (docs/MATH.md, 10), and the source files that hold it.
 
     python scripts/blue_noise.py [--check]
 
@@ -22,8 +22,8 @@ the order of rows, where several have it. The steps:
    zeros; on the torus the energies of the zeros and of the points add up to the same
    sum everywhere, so that is this.)
 
-It writes rust/unround/src/blue_noise.rs and cpp/src/blue_noise.hpp; --check compares what it
-would write with the files, and fails where they differ.
+It writes crates/jpeg-unround/src/blue_noise.rs; --check compares what it would write with the
+file, and fails where they differ.
 """
 
 import argparse
@@ -36,8 +36,7 @@ import numpy as np
 import numpy.typing as npt
 
 ROOT: Final = Path(__file__).resolve().parent.parent
-RUST: Final = ROOT / "rust" / "unround" / "src" / "blue_noise.rs"
-CXX: Final = ROOT / "cpp" / "src" / "blue_noise.hpp"
+RUST: Final = ROOT / "crates" / "jpeg-unround" / "src" / "blue_noise.rs"
 SIZE: Final = 64
 INITIAL: Final = 410
 SCALE: Final = 2**40
@@ -124,56 +123,29 @@ def matrix() -> npt.NDArray[np.int64]:
 
 
 def rust_source(ranks: npt.NDArray[np.int64]) -> str:
+    # The header of the file written, which is not this file's (REUSE-IgnoreStart).
     lines = [
         "// SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>",
         "// SPDX-License-Identifier: GPL-3.0-or-later",
+        "//",
+        "// This file is part of JPEG-Unround. The SPDX lines name its copyright holder",
+        "// and its license, in the machine-readable form of the REUSE specification: the",
+        "// GNU General Public License, version 3 or any later version",
+        "// (LICENSES/GPL-3.0-or-later.txt).",
         "",
         "//! The ranks of the blue-noise matrix of the ordered dither, 64 x 64, row by row",
-        "//! (docs/math.md, 10). Written by `scripts/blue_noise.py`, which makes them by",
+        "//! (docs/MATH.md, 10). Written by `scripts/blue_noise.py`, which makes them by",
         "//! Ulichney's void-and-cluster method in integers; not to be edited.",
         "",
         "/// Rank `64 i + j` is that of row `i`, column `j`: each of 0 to 4095 once.",
         "#[rustfmt::skip]",
         "pub(crate) const RANKS: [u16; 4096] = [",
     ]
+    # REUSE-IgnoreEnd
     for start in range(0, SIZE * SIZE, 16):
         values = ", ".join(f"{int(value):4}" for value in ranks[start : start + 16])
         lines.append(f"    {values},")
     lines.append("];")
-    return "\n".join(lines) + "\n"
-
-
-def cxx_source(ranks: npt.NDArray[np.int64]) -> str:
-    lines = [
-        "// SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>",
-        "// SPDX-License-Identifier: GPL-3.0-or-later",
-        "//",
-        "// The ranks of the blue-noise matrix of the ordered dither, 64 x 64, row by row",
-        "// (docs/math.md, 10). Written by scripts/blue_noise.py, which makes them by",
-        "// Ulichney's void-and-cluster method in integers; not to be edited.",
-        "#ifndef UNROUND_BLUE_NOISE_HPP",
-        "#define UNROUND_BLUE_NOISE_HPP",
-        "",
-        "#include <array>",
-        "#include <cstdint>",
-        "",
-        "namespace unround::output {",
-        "",
-        "// Rank 64 i + j is that of row i, column j: each of 0 to 4095 once.",
-        "// clang-format off",
-        "inline constexpr std::array<std::uint16_t, 4096> blue_noise_ranks = {",
-    ]
-    for start in range(0, SIZE * SIZE, 16):
-        values = ", ".join(f"{int(value):4}" for value in ranks[start : start + 16])
-        lines.append(f"    {values},")
-    lines += [
-        "};",
-        "// clang-format on",
-        "",
-        "}  // namespace unround::output",
-        "",
-        "#endif  // UNROUND_BLUE_NOISE_HPP",
-    ]
     return "\n".join(lines) + "\n"
 
 
@@ -182,7 +154,7 @@ def main() -> int:
     parser.add_argument("--check", action="store_true", help="compare with the files instead of writing them")
     arguments = parser.parse_args()
     ranks = matrix()
-    sources = {RUST: rust_source(ranks), CXX: cxx_source(ranks)}
+    sources = {RUST: rust_source(ranks)}
     if arguments.check:
         failed = False
         for path, source in sources.items():

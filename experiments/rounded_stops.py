@@ -1,4 +1,11 @@
-"""When TGV should stop on pictures of rounded samples (docs/math.md, 11): synthetic pictures of 8 bits, drawn in
+# SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
+"""When TGV should stop on pictures of rounded samples (docs/MATH.md, 11): synthetic pictures of 8 bits, drawn in
 binary64 and rounded, reconstructed by the reference implementation's command line at several tolerances of the
 gap per sample, against the pictures drawn and against a long run.
 
@@ -27,7 +34,7 @@ import tifffile
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-RELEASE = ROOT / "rust" / "target" / "release"
+RELEASE = ROOT / "target" / "release"
 PROGRAM = RELEASE / ("unround.exe" if (RELEASE / "unround.exe").exists() else "unround")
 STOPS = (
     ("5e-3", ["--tolerance", "5e-3"]),

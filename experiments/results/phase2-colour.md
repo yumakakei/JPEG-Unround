@@ -5,7 +5,7 @@ repository's history. -->
 # Phase 2: colour
 
 - Files: the colour tuning images as libjpeg-turbo encoded them. Baselines on all 216; TV on the 48 in 420, 444 at the qualities 20, 50; TGV on the 12 of the first image of each kind in 420.
-- The model of `unround.decode.Settings`, solved in YCbCr (docs/math.md, 4.4), with the channels coupled pixel by pixel or each on its own; measured in the RGB of JFIF's conversion (8): the PSNR of the binary64 result, and the SSIM of its 8-bit samples, the mean over R, G and B.
+- The model of `unround.decode.Settings`, solved in YCbCr (docs/MATH.md, 4.4), with the channels coupled pixel by pixel or each on its own; measured in the RGB of JFIF's conversion (8): the PSNR of the binary64 result, and the SSIM of its 8-bit samples, the mean over R, G and B.
 - References: TV coupled with $\tau/\sigma = 30$, $\rho = 1.5$, 8000 iterations. Stops: the package's defaults. TV apart: 3000 iterations; TGV: 4000, with the defaults.
 - NumPy 2.5.3, scikit-image 0.26.0, Pillow 12.3.0.
 
@@ -34,7 +34,7 @@ Median PSNR (dB) and SSIM of 8-bit pictures over the images: libjpeg-turbo's dec
 | 4:4:4 | 70 | 35.43 | 35.46 | 35.35 | 0.9799 | 0.9846 |
 | 4:4:4 | 90 | 41.68 | 41.83 | 41.83 | 0.9940 | 0.9956 |
 
-In 4:4:4, the decoder of the middles is libjpeg-turbo's but for their arithmetic: over the 72 files, with Y, Cb and Cr clamped to 0-255 before the conversion as libjpeg does, their 8-bit samples differ by at most 2, and by at most 1 in 98.54 per cent of the samples or more (median 99.95). Unclamped, as the result here is, they differ by up to 59 where Y overshoots 255 or 0 (docs/math.md, 8).
+In 4:4:4, the decoder of the middles is libjpeg-turbo's but for their arithmetic: over the 72 files, with Y, Cb and Cr clamped to 0-255 before the conversion as libjpeg does, their 8-bit samples differ by at most 2, and by at most 1 in 98.54 per cent of the samples or more (median 99.95). Unclamped, as the result here is, they differ by up to 59 where Y overshoots 255 or 0 (docs/MATH.md, 8).
 
 ## TV, coupled and apart
 
@@ -82,7 +82,7 @@ TGV coupled less TV coupled, on TGV's files.
 
 ## Stopping TV coupled at a tolerance
 
-Where the gap per sample (the partial gap of docs/math.md, 6.6, where samples are free) first falls within each tolerance, the change against the reference's last point: median / 90th percentile / largest, over the files. Acceptable as phase2_solver.py has it: PSNR 0.001 and 0.005 dB, SSIM 1e-05 and 5e-05; told where at least 10 times the references' median last gap.
+Where the gap per sample (the partial gap of docs/MATH.md, 6.6, where samples are free) first falls within each tolerance, the change against the reference's last point: median / 90th percentile / largest, over the files. Acceptable as phase2_solver.py has it: PSNR 0.001 and 0.005 dB, SSIM 1e-05 and 5e-05; told where at least 10 times the references' median last gap.
 
 | gap per sample ≤ | files | iterations | PSNR (dB) | SSIM | acceptable |
 |---|---|---|---|---|---|

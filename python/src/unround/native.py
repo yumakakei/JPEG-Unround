@@ -1,9 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
 """The reference implementation of JPEG-Unround (Rust), through its C interface.
 
-rust/capi/include/unround.h is the interface, and ctypes calls it. The settings
-(unround.settings) go over as the command line's options (docs/cli.md), each number
+crates/unround-capi/include/unround.h is the interface, and ctypes calls it. The settings
+(unround.settings) go over as the command line's options (docs/CLI.md), each number
 as the shortest decimal that reads back as the same double; the results come back as
 NumPy arrays, copied, and the library's memory is freed before a function returns. A
 writer that leaves something out -- an ICC profile that does not go with the picture
@@ -11,7 +16,7 @@ writer that leaves something out -- an ICC profile that does not go with the pic
 
 The library is the one at the path in the environment variable UNROUND_LIBRARY, or
 else the one in unround/_native, where a wheel carries it; cargo build --release -p
-unround-capi, in rust/, writes it into rust/target/release. ctypes releases the GIL
+unround-capi writes it into target/release. ctypes releases the GIL
 while the library computes, so threads reconstruct files at once; an observer is
 called back with the GIL held.
 """
@@ -30,7 +35,7 @@ from typing import Final
 import numpy as np
 import numpy.typing as npt
 
-from unround import _loading, jpegio
+from unround import _loading, jpeg
 from unround.settings import TGV, TV, DataTerm, PdhgOptions, Settings, SubgradientOptions
 
 __all__ = [
@@ -62,9 +67,9 @@ __all__ = [
 
 type Array = npt.NDArray[np.float64]
 type Observer = Callable[["Record"], bool | None]
-type Source = bytes | bytearray | memoryview | str | os.PathLike[str] | jpegio.Image
+type Source = bytes | bytearray | memoryview | str | os.PathLike[str] | jpeg.Image
 
-ABI_VERSION: Final = 5
+ABI_VERSION: Final = 6
 """UNROUND_ABI_VERSION of the interface this module mirrors."""
 
 _MESSAGE_SIZE: Final = 4096
@@ -223,8 +228,8 @@ def _library() -> ctypes.CDLL:
     if path is None or not path.is_file():
         where = f"UNROUND_LIBRARY names {path}, where there is no file" if path else "the package holds no library"
         message = (
-            f"{where}: build it with cargo build --release -p unround-capi in rust/ "
-            f"(it is written into rust/target/release) and set UNROUND_LIBRARY to it"
+            f"{where}: build it with cargo build --release -p unround-capi "
+            f"(it is written into target/release) and set UNROUND_LIBRARY to it"
         )
         raise LibraryNotFoundError(message)
     library = ctypes.CDLL(str(path))
@@ -234,6 +239,11 @@ def _library() -> ctypes.CDLL:
         message = f"{path} is of ABI version {found}, and this module of version {ABI_VERSION}"
         raise LibraryNotFoundError(message)
     return library
+
+
+def library() -> ctypes.CDLL:
+    """The library, loaded once, its ABI version checked: what unround.jpeg calls too."""
+    return _library()
 
 
 def version() -> str:
@@ -325,11 +335,11 @@ def options(
     max_scans: int = 0,
     warnings_are_errors: bool = False,
 ) -> list[str]:
-    """The options of the command line that are the settings, and the limits of reading (docs/cli.md).
+    """The options of the command line that are the settings, and the limits of reading (docs/CLI.md).
 
     The weights of the channels, and whether they are coupled, are those of the method's
-    model: TGV's for TGV, and TV's otherwise. The limits are those of unround.jpegio.read,
-    0 for the C layer's own.
+    model: TGV's for TGV, and TV's otherwise. The limits are those of unround.jpeg.read,
+    0 for the defaults.
     """
     settings = Settings() if settings is None else settings
     weights: TV | TGV = settings.tgv if settings.method == "tgv" else settings.tv
@@ -439,7 +449,7 @@ class History:
 
     seconds is the solver's own time up to the record, not counting the records. dual is
     the dual value, -inf where the solver has none; scaling is the theta that made TGV's
-    dual feasible (docs/math.md, 6.2), and partial_gap the gap of 6.3, NaN where not taken.
+    dual feasible (docs/MATH.md, 6.2), and partial_gap the gap of 6.3, NaN where not taken.
     """
 
     iterations: npt.NDArray[np.int64]
@@ -491,7 +501,7 @@ class Decoded:
     picture: Array
     planes: Array
     canvas: Array
-    color_space: jpegio.ColorSpace
+    color_space: jpeg.ColorSpace
     coefficients: tuple[Array, ...]
     problems: tuple[Problem, ...]
     result: Solution | None
@@ -612,7 +622,7 @@ def _decoded(library: ctypes.CDLL, result: ctypes.c_void_p) -> Decoded:
         picture=picture,
         planes=planes,
         canvas=canvas,
-        color_space=jpegio.ColorSpace(int(library.unround_result_color_space(result))),
+        color_space=jpeg.ColorSpace(int(library.unround_result_color_space(result))),
         coefficients=tuple(coefficients for coefficients, _ in components),
         problems=tuple(problem for _, problem in components),
         result=_solution(library, result),
@@ -674,7 +684,7 @@ def _reconstruct(call: _Call, observer: Observer | None) -> Decoded:
         library.unround_result_free(result)
 
 
-def decode(  # noqa: PLR0913 -- the file, the settings, the observer, and the limits of jpegio.read
+def decode(  # noqa: PLR0913 -- the file, the settings, the observer, and the limits of jpeg.read
     source: Source,
     settings: Settings | None = None,
     *,
@@ -684,20 +694,20 @@ def decode(  # noqa: PLR0913 -- the file, the settings, the observer, and the li
     warnings_are_errors: bool = False,
 ) -> Decoded:
     """Reconstructs a JPEG file or a PNG file: its bytes or its path; or a JPEG file's components as
-    unround.jpegio.read gives them.
+    unround.jpeg.read gives them.
 
     A PNG file, known by its signature, is reconstructed within the intervals of its rounded
-    samples (docs/math.md, 11), by TV or TGV with mu and slack alone of the data term, its
-    colours together and its alpha alone (docs/cli.md); it takes max_pixels alone of the
+    samples (docs/MATH.md, 11), by TV or TGV with mu and slack alone of the data term, its
+    colours together and its alpha alone (docs/CLI.md); it takes max_pixels alone of the
     limits of reading. observer, where given, is called with each record after the first --
     of a PNG file with alpha, the colours' and then the alpha's -- and stops the solver
     where it returns True; an exception it raises stops the solver too, and is raised here.
-    The limits of reading are those of unround.jpegio.read, and an image read already takes
+    The limits of reading are those of unround.jpeg.read, and an image read already takes
     none. A warning of the reading (a JPEG file's corrupt data, a PNG file's transparent
     colour that is not taken) is said as an UnroundWarning. A file that is not
     reconstructed raises UnroundError, and options out of their ranges too.
     """
-    if isinstance(source, jpegio.Image):
+    if isinstance(source, jpeg.Image):
         if max_pixels or max_scans or warnings_are_errors:
             message = "an image read already takes no limits of reading"
             raise ValueError(message)
@@ -715,7 +725,7 @@ def decode(  # noqa: PLR0913 -- the file, the settings, the observer, and the li
     return _reconstruct(call, observer)
 
 
-def project(  # noqa: PLR0913 -- the picture, the file, the settings, and the limits of jpegio.read
+def project(  # noqa: PLR0913 -- the picture, the file, the settings, and the limits of jpeg.read
     picture: npt.ArrayLike,
     source: bytes | bytearray | memoryview | str | os.PathLike[str],
     settings: Settings | None = None,
@@ -724,7 +734,7 @@ def project(  # noqa: PLR0913 -- the picture, the file, the settings, and the li
     max_scans: int = 0,
     warnings_are_errors: bool = False,
 ) -> Decoded:
-    """Measures a picture against a JPEG file's intervals, and projects it onto them (docs/math.md, 12).
+    """Measures a picture against a JPEG file's intervals, and projects it onto them (docs/MATH.md, 12).
 
     picture is of the file's size as the file stores it, before its EXIF orientation:
     (height, width) of a greyscale file, or (height, width, 3) of RGB of a file in colour,
@@ -755,8 +765,8 @@ def project(  # noqa: PLR0913 -- the picture, the file, the settings, and the li
     return projected
 
 
-def solve(image: jpegio.Image, settings: Settings | None = None, *, observer: Observer | None = None) -> Decoded:
-    """Reconstructs the components of an image as unround.jpegio.read gives them, or changed.
+def solve(image: jpeg.Image, settings: Settings | None = None, *, observer: Observer | None = None) -> Decoded:
+    """Reconstructs the components of an image as unround.jpeg.read gives them, or changed.
 
     What decode does with a file, it does with the image's size, color space, and each
     component's levels, quantization table and sampling factors.
@@ -764,6 +774,9 @@ def solve(image: jpegio.Image, settings: Settings | None = None, *, observer: Ob
     library = _library()
     handle = _Settings(options(settings))
     count = len(image.components)
+    if any(component.coefficients is None for component in image.components):
+        message = "a lossless image has samples, not coefficients, to reconstruct"
+        raise ValueError(message)
     levels = [np.ascontiguousarray(component.coefficients, dtype=np.int16) for component in image.components]
     raw = (_Component * max(count, 1))()
     for index, (component, values) in enumerate(zip(image.components, levels, strict=True)):
@@ -830,7 +843,7 @@ def tiff_bytes(picture: npt.ArrayLike, *, ycbcr: bool = False, icc_profile: byte
     """A TIFF of the picture's samples in binary64, bit for bit: (height, width), or (height, width, 3).
 
     With ycbcr, the three samples of a pixel are JFIF's Y, Cb and Cr, and the file says so. The ICC
-    profile is embedded where it goes with the picture (jpegio.check_icc); otherwise it is left out, with
+    profile is embedded where it goes with the picture (jpeg.check_icc); otherwise it is left out, with
     an UnroundWarning.
     """
     return _written("unround_tiff", picture, 1 if ycbcr else 0, *_profile(icc_profile))
@@ -845,7 +858,7 @@ _DITHERS: Final = {
 
 
 def _dither(dither: str, channels: str | None) -> int:
-    """The interface's dither of the command line's --dither and --dither-channels (docs/cli.md)."""
+    """The interface's dither of the command line's --dither and --dither-channels (docs/CLI.md)."""
     found = _DITHERS.get((dither, channels))
     if found is None:
         message = f"the dither is blue-noise, with the channels apart or together, or none, not {dither}" + (
@@ -864,11 +877,11 @@ def png_bytes(  # noqa: PLR0913 -- the picture, its bits and dither, zlib's leve
     compression: int | None = None,
     icc_profile: bytes | None = None,
 ) -> bytes:
-    """A PNG file of the picture's samples, of 8 bits, or of 16, made as a PNM file's are (docs/cli.md).
+    """A PNG file of the picture's samples, of 8 bits, or of 16, made as a PNM file's are (docs/CLI.md).
 
     dither is "blue-noise", the ordered dither of the blue-noise matrix, or "none", each sample rounded
     to the nearest level; dither_channels, for "blue-noise", is "apart" (None: the default) or
-    "together" (docs/math.md, 10). compression is zlib's level, 0 to 9, or None for zlib's default; the
+    "together" (docs/MATH.md, 10). compression is zlib's level, 0 to 9, or None for zlib's default; the
     ICC profile is written as tiff_bytes embeds it.
     """
     level = -1 if compression is None else compression
@@ -882,7 +895,7 @@ def png_bytes(  # noqa: PLR0913 -- the picture, its bits and dither, zlib's leve
 def pnm_bytes(
     picture: npt.ArrayLike, *, sixteen: bool = False, dither: str = "blue-noise", dither_channels: str | None = None
 ) -> bytes:
-    """A PNM file of the picture's samples, of 8 bits, or of 16, made as png_bytes says (docs/cli.md)."""
+    """A PNM file of the picture's samples, of 8 bits, or of 16, made as png_bytes says (docs/CLI.md)."""
     return _written("unround_pnm", picture, 1 if sixteen else 0, _dither(dither, dither_channels))
 
 
@@ -920,7 +933,7 @@ def oriented(picture: npt.ArrayLike, orientation: int) -> Array:
 
 
 def to_rgb(planes: npt.ArrayLike) -> Array:
-    """JFIF's RGB, (height, width, 3), of Y, Cb and Cr planes, (3, height, width) (docs/math.md, 8)."""
+    """JFIF's RGB, (height, width, 3), of Y, Cb and Cr planes, (3, height, width) (docs/MATH.md, 8)."""
     values = np.ascontiguousarray(planes, dtype=np.float64)
     if values.ndim != _CHANNELS or values.shape[0] != _CHANNELS:
         message = f"the planes are (3, height, width), not {values.shape}"
@@ -950,7 +963,7 @@ def to_ycbcr(picture: npt.ArrayLike) -> Array:
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
-    """The command line (docs/cli.md) on the arguments, or the process's where None: its exit status."""
+    """The command line (docs/CLI.md) on the arguments, or the process's where None: its exit status."""
     given = [argument.encode("utf-8") for argument in (sys.argv[1:] if arguments is None else arguments)]
     array = (ctypes.c_char_p * max(len(given), 1))(*given)
     return int(_library().unround_main(len(given), array))

@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
+#
+# JPEG-Unround as a Cargo workspace: every crate is under crates/, in a folder
+# named after it. unround-jpeg reads JPEG files as their coefficients;
+# jpeg-unround is the implementation itself, its library and its command line;
+# and unround-capi its C interface, which C and C++ programs and the Python
+# package call, and which holds all the unsafe code. The crates taken from
+# crates.io are listed in docs/DEPENDENCIES.md, and Cargo.lock pins them (cargo
+# runs with --locked).
+
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/yumakakei/JPEG-Unround"
+publish = false
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "forbid"
+missing_debug_implementations = "deny"
+missing_docs = "deny"
+unused_qualifications = "deny"
+
+[workspace.lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+cast_lossless = "deny"
+as_conversions = "deny"

@@ -3,7 +3,7 @@
 # Phase 2: when the primal-dual method stops, under the data term of the defaults
 
 - Files: the tuning images as libjpeg-turbo encoded them, of four sets: the synthetic greyscale images, the photographs in grey (BSDS500's train split), and the synthetic and the photographed colour images in 4:2:0 and 4:4:4.
-- The model is the library's default (docs/math.md, 4.1); the method is the relaxed one of 5, with the ratio of the steps $\tau/\sigma$ and the relaxation $\rho$; the gap per sample is that of 6.4 (the partial gap of 6.6 where samples are free).
+- The model is the library's default (docs/MATH.md, 4.1); the method is the relaxed one of 5, with the ratio of the steps $\tau/\sigma$ and the relaxation $\rho$; the gap per sample is that of 6.4 (the partial gap of 6.6 where samples are free).
 - The reference implementation, unround 0.1.0 (Rust, C interface); NumPy 2.5.3, scikit-image 0.26.0.
 
 ## The ratio of the steps

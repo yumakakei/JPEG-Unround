@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
 """The reference implementation against the tools it is compared with -- jpeg2png, jpegqs and Knusperli -- on
 the test files.
 
-    python experiments/comparison.py --rust rust/target/release [--tools third_party/<system>-<processor>/bin]
+    python experiments/comparison.py --rust target/release [--tools third_party/<system>-<processor>/bin]
         [--data data] [--workers 6] [--cache data/comparison] [--out experiments/results]
         [--encoders libjpeg-turbo ...] [--samplings grey 420 ...] [--qualities 10 30 ...]
         [--sets synthetic photographs] [--images N] [stage ...]
@@ -14,9 +19,9 @@ photographs, as each encoder encoded them, in the samplings and qualities given.
 method:
 
   standard      libjpeg-turbo's decoder, as Pillow calls it (the accurate integer inverse DCT, fancy upsampling)
-  unround       the reference implementation with its defaults (TGV, docs/cli.md), through the package's
+  unround       the reference implementation with its defaults (TGV, docs/CLI.md), through the package's
                 binding: its binary64 picture, and the 8-bit samples that its command line writes by default,
-                dithered (docs/math.md, 10)
+                dithered (docs/MATH.md, 10)
   jpeg2png      its defaults (50 iterations), and 500 iterations (jpeg2png-500)
   jpegqs        its defaults (quality 3), and quality 6 (jpegqs-6); its JPEG file decoded as the standard
                 decoder decodes
@@ -24,7 +29,7 @@ method:
 
 Each picture is measured against the original it was encoded from -- the PSNR and SSIM of its 8-bit samples,
 their PSNR-B in grey, and the PSNR of unround's binary64 picture -- and against the file's intervals: the share
-of the coefficients that a file encoding it would hold (docs/math.md, 12; unround.project) that lie within
+of the coefficients that a file encoding it would hold (docs/MATH.md, 12; unround.project) that lie within
 them, and the largest excess, in steps. A method that refuses a file (jpeg2png reads no greyscale file, nor a
 colour file of 4:2:0 of an odd size) is counted apart. Each tool runs with one thread, the files in parallel:
 the seconds are those of a run beside the others, of the decoding alone for unround (in the process) and of the
@@ -106,7 +111,7 @@ def eight_bits(picture: npt.NDArray[np.float64]) -> Picture:
 
 def consistency(picture: npt.NDArray[np.generic], data: bytes) -> dict[str, float]:
     """The share of the coefficients of a file encoding the picture that lie within the file's intervals, and the
-    largest excess, in steps (docs/math.md, 12)."""
+    largest excess, in steps (docs/MATH.md, 12)."""
     from unround import native  # noqa: PLC0415
 
     projected = native.project(np.asarray(picture, dtype=np.float64), data)
@@ -313,7 +318,7 @@ def report(cache: Path, out: Path) -> None:
         "unround's binary64 picture: the share of its coefficients within the intervals, "
         f"{mean([float(u['inside_64']) for u in unround]):.6f} on average, and the largest excess "
         f"{max(float(u['largest_64']) for u in unround):.3g} steps (the blocks that the picture covers in part, "
-        "extended again by its edges, and the rounding of the DCTs: docs/math.md, 12).",
+        "extended again by its edges, and the rounding of the DCTs: docs/MATH.md, 12).",
         "",
     ]
     out.mkdir(parents=True, exist_ok=True)

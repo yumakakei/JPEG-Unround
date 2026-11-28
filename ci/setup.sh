@@ -2,6 +2,11 @@
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
+#
 # Sets up a GitHub Actions runner to build and test JPEG-Unround: Clang, LLD and
 # the LLVM tools of one pinned version, first on PATH for the later steps, and the
 # latest stable Rust. It follows ADLplug-Next's ci/setup.sh. The runner images
@@ -10,20 +15,21 @@
 #   - Ubuntu: the packages of apt.llvm.org, whose signing key is checked by its
 #     fingerprint. What apt.llvm.org offers for a release is a snapshot of its
 #     branch, rebuilt often, so its version can run ahead of the archives'.
-# On macOS the toolchain's own libc++ headers are removed: JPEG-Unround links
-# the system's libc++, so it is compiled against the SDK's headers, and SDKROOT
-# names that SDK for whatever runs Clang without CMake (cargo, the probes).
+# On macOS the toolchain's own libc++ headers are removed, and SDKROOT names the
+# SDK, whose headers the header of the C interface is compiled against, for
+# whatever runs Clang without CMake (cargo, ci/header.sh). CMake and Ninja build
+# the tools compared against.
 #
 # To move to another version of LLVM, change the values below. GitHub lists the
 # SHA-256 of release archives as the asset's digest.
 set -euo pipefail
 
 llvm_major=23
-llvm_release=23.1.2
+llvm_release=23.1.5
 windows_archive=clang+llvm-$llvm_release-x86_64-pc-windows-msvc.tar.zst
-windows_sha256=ceaee048142fece144752c6f6431cb0905a7a6160f78ab8cf5cf0b6216f99418
+windows_sha256=b2be33385ddc86e83511417a060de927ae8b09d1f3017cc3cdce5c73cd5029d7
 macos_archive=LLVM-$llvm_release-macOS-ARM64.tar.zst
-macos_sha256=3da0e91b5dfe3a5ec795ad2be79b3f5e6f28c8b23edcd3847fad7742b25e0507
+macos_sha256=503de30ef90311e0b143623801b19af2250adac6d69faed65ad0051170202e3b
 apt_key_fingerprint=6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
 
 # Pipelines below are written so that no command stops reading early: with
@@ -77,13 +83,9 @@ setup_linux() {
   echo "deb [signed-by=$keyring] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-$llvm_major main" |
     sudo tee /etc/apt/sources.list.d/apt.llvm.org.list > /dev/null
   sudo apt-get update -qq
-  # clang-tools brings clang-scan-deps, which CMake runs to order the builds of
-  # C++ modules; libclang-rt has the sanitizer and profile runtimes. The C++
-  # library is libstdc++ 16, whose headers Clang takes over those of GCC 15,
-  # Ubuntu's default compiler (the newest GCC it finds).
+  # Ninja builds the tools compared against (scripts/comparison-tools.sh).
   sudo apt-get install -y -qq --no-install-recommends \
-    "clang-$llvm_major" "lld-$llvm_major" "llvm-$llvm_major" "clang-tools-$llvm_major" \
-    "clang-tidy-$llvm_major" "libclang-rt-$llvm_major-dev" libstdc++-16-dev ninja-build
+    "clang-$llvm_major" "lld-$llvm_major" "llvm-$llvm_major" ninja-build
   llvm_bin=/usr/lib/llvm-$llvm_major/bin
 }
 
@@ -120,7 +122,7 @@ case "$version" in
 esac
 cmake --version
 ninja --version
-# Rust: the latest stable, which rust/rust-toolchain.toml names. A runner's rustup
+# Rust: the latest stable, which rust-toolchain.toml names. A runner's rustup
 # holds the stable of its image, which "stable" would take as it is, older than the
 # latest; updated here, every run builds with the latest, as a developer's does after
 # rustup update.

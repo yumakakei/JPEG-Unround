@@ -1,5 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
 """Where the shared libraries of the package are: at an environment variable's path, or in unround/_native."""
 
 import os
@@ -7,13 +12,10 @@ import sys
 from pathlib import Path
 from typing import Final
 
-__all__ = ["C_LAYER", "RUST", "bundled", "configured", "file_name"]
-
-C_LAYER: Final = "unround_jpegio"
-"""The C layer alone (unround/jpegio.h), which CMake builds with -DUNROUND_WITH_PYTHON=ON."""
+__all__ = ["RUST", "bundled", "configured", "file_name"]
 
 RUST: Final = "unround_capi"
-"""The C interface of the reference implementation (unround.h), which passes the C layer on too."""
+"""The C interface of the reference implementation (unround.h)."""
 
 _AFFIXES: Final = {"win32": ("", ".dll"), "darwin": ("lib", ".dylib")}
 

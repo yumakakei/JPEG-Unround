@@ -2,6 +2,8 @@
 
 # Phase 0 verification tables
 
+(The C layer measured here and the script that wrote these tables were taken out of the repository afterwards; see [phase0.md](phase0.md).)
+
 - Files: 1320 JPEG files of the synthetic test images (scripts/test_images.py), read in 115 s.
 - The C layer: libjpeg-turbo 3.2.0 (libjpeg API 62). jpeglib 1.0.2. NumPy 2.5.3, SciPy 1.18.1.
 - Encoder `libjpeg-turbo`: libjpeg-turbo version 3.2.0 (build 20260923).

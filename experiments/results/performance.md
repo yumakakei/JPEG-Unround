@@ -4,9 +4,9 @@ Measured on 2026-10-11 on a laptop: Intel Core i7-1360P (4 performance cores of 
 threads each, CPUs 0 to 7, and 8 efficiency cores, CPUs 8 to 15; 18 MB of L3, 2 MB of
 L2 to a performance core; no AVX-512), 28 W sustained and 64 W at most, Ubuntu
 26.04.1, Rust 1.99. The reference is built as it ships (x86-64-v3, AVX2 and FMA,
-rust/.cargo/config.toml).
+.cargo/config.toml).
 
-How it was measured: the throughput test of rust/unround (`cargo test --release --test
+How it was measured: the throughput test of crates/jpeg-unround (`cargo test --release --test
 throughput -- --ignored --nocapture`, one thread per performance core with `taskset -c
 0,2,4,6`) and the command line, each run twice, before and after alternately, with
 nothing else running: a long experiment on the other cores lowers the clock of every
@@ -61,7 +61,7 @@ Eight threads are the quickest here, and the default of all sixteen 5 to 15% slo
 - **Threads** (`--threads`): the canvas is cut into strips of whole bands, two to a
   thread, which threads take in order, an iteration of a strip at a time; a strip
   copies its neighbours' rows out as they were when the iteration began, so that every
-  value is computed as by one sweep (docs/math.md, 5.1).
+  value is computed as by one sweep (docs/MATH.md, 5.1).
 - **Records on the threads**: a record's rows are taken by the threads at once, in parts
   of whole bands, between the segments of iterations, each row's terms by one thread
   and the rows' sums added in the rows' order. A record taken on a thread of its own
@@ -138,11 +138,13 @@ means of two runs, and the command line on chart-2 (q30, 4:2:0) on 1 and 4 threa
 AVX2 and FMA are 12 to 32% quicker than SSE2 in the solvers, and 9 to 13% in the whole
 command line; what this processor has beyond them (AVX-VNNI and the like) adds nothing
 to doubles. The builds with FMA differ from those without in the last digits, as
-docs/math.md allows; each build's files are the same on any count of threads. The
+docs/MATH.md allows; each build's files are the same on any count of threads. The
 build for AVX-512 (ci/avx512.sh) is measured against the one shipped on CI's runners,
 which have AVX-512, by hand (ci/avx512.sh measure, .github/workflows/throughput.yml).
 
 ## The C++ library
+
+(The C++ library was taken out of the repository after these measurements; C and C++ programs use the reference through its C interface.)
 
 Its solver now takes the canvas on threads too, in parts of whole bands of rows (eight
 times the least multiple of the components' rows of a cell, so that every block lies
@@ -228,5 +230,3 @@ sweep takes both of a band while its rows are in cache.
   would be needed.
 - The square roots and divisions of a grey canvas are its floor, as long as the
   projections are computed as they are.
-- **The C++ library**: a sweep that takes a band's primal steps and its dual steps while
-  its rows are in cache, as the reference's does, would move half the memory or less.

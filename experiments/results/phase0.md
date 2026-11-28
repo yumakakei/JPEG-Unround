@@ -1,5 +1,7 @@
 # Phase 0: the foundation, and the conventions measured
 
+(The C layer, its C++ and Rust faces and `experiments/phase0_verification.py` were taken out of the repository after these measurements: JPEG files are read by the crate `unround-jpeg`, in Rust, whose tests read back the files that its writer makes from chosen coefficients and samples.)
+
 Phase 0 built what the three implementations share and measured the conventions
 that the model rests on, before any of the model is written. The tables behind
 the numbers here are in [phase0-verification.md](phase0-verification.md), which

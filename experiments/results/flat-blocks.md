@@ -1,6 +1,6 @@
 # The weight of flat blocks
 
-`experiments/flat_blocks.py`: TGV with the other defaults (docs/math.md, 4.1, and the stop of 6.5
+`experiments/flat_blocks.py`: TGV with the other defaults (docs/MATH.md, 4.1, and the stop of 6.5
 when the runs were made: a ratio of the steps of 3, a gap per sample of 5e-3, at most 5000
 iterations), its flat blocks weighing a factor of the others' weights (a block is flat where at
 most n of its AC levels are not 0 and, where d is given, its DC level differs from those of the

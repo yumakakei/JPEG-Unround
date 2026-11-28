@@ -553,4 +553,4 @@ The medians over the files that each method decoded, in a run beside the others.
 | synthetic, mozjpeg, 420 | 0.236 | 81.885 | 1.211 | 10.015 | 0.086 | 0.132 | 0.052 |
 | synthetic, mozjpeg, grey | 0.078 | 30.767 | -- | -- | 0.057 | 0.085 | 0.033 |
 
-unround's binary64 picture: the share of its coefficients within the intervals, 0.998689 on average, and the largest excess 7.97 steps (the blocks that the picture covers in part, extended again by its edges, and the rounding of the DCTs: docs/math.md, 12).
+unround's binary64 picture: the share of its coefficients within the intervals, 0.998689 on average, and the largest excess 7.97 steps (the blocks that the picture covers in part, extended again by its edges, and the rounding of the DCTs: docs/MATH.md, 12).

@@ -1,6 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
+#
 # Measures the speed of the Rust implementation's solvers in the build that is
 # shipped, for AVX2 and FMA, and in the build for AVX-512 (ci/avx512.sh measure),
 # one after the other on the same runner, where the runner has AVX-512: the

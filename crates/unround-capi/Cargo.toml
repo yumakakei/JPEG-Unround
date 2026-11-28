@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
+
+[package]
+name = "unround-capi"
+description = "The C interface of JPEG-Unround, which the Python package calls"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+# unround_capi.dll, libunround_capi.so or libunround_capi.dylib, and an rlib for the tests.
+name = "unround_capi"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jpeg-unround = { path = "../jpeg-unround" }
+unround-jpeg = { path = "../unround-jpeg" }
+
+[dev-dependencies]
+unround-jpeg = { path = "../unround-jpeg", features = ["testing"] }
+png = "0.18.1"
+
+[lints]
+workspace = true

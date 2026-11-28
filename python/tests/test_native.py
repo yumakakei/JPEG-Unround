@@ -1,5 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
 """The reference implementation through its C interface (unround.native), and the package around it.
 
 The settings are checked to reach the library exactly: it gives back, as options, the
@@ -38,7 +43,7 @@ from PIL import Image
 import pngfile
 import synthetic
 import unround
-from unround import jpegio, native
+from unround import jpeg, native
 from unround.settings import TGV, TV, DataTerm, Method, PdhgOptions, Settings, SubgradientOptions
 
 METHODS: list[Method] = ["mmse", "tv", "tgv", "subgradient"]
@@ -252,14 +257,14 @@ def test_settings_out_of_their_ranges_are_refused() -> None:
         native.options(max_pixels=-1)
 
 
-def check_exact(decoded: native.Decoded, image: jpegio.Image, slack: float = 0.0) -> None:
+def check_exact(decoded: native.Decoded, image: jpeg.Image, slack: float = 0.0) -> None:
     """What is exact of a result: the intervals and the steps, the planes, the picture, and the invariant."""
     height, width, count = image.height, image.width, len(image.components)
     assert decoded.color_space is image.color_space
     assert decoded.planes.shape == (count, height, width)
     assert decoded.canvas.shape[0] == count
     np.testing.assert_array_equal(bits(decoded.planes), bits(decoded.canvas[:, :height, :width]))
-    if image.color_space is jpegio.ColorSpace.YCBCR:
+    if image.color_space is jpeg.ColorSpace.YCBCR:
         assert decoded.picture.shape == (height, width, 3)
         np.testing.assert_array_equal(bits(decoded.picture), bits(native.to_rgb(decoded.planes)))
     else:
@@ -267,8 +272,9 @@ def check_exact(decoded: native.Decoded, image: jpegio.Image, slack: float = 0.0
         np.testing.assert_array_equal(bits(decoded.picture), bits(decoded.planes[0]))
     for component, coefficients, problem in zip(image.components, decoded.coefficients, decoded.problems, strict=True):
         # Halves, small integers and the slack below times steps of 16 bits: exact.
-        levels = component.coefficients.astype(np.float64)
-        steps = component.quant_table.astype(np.float64)
+        coefficients_in, table = component.levels()
+        levels = coefficients_in.astype(np.float64)
+        steps = table.astype(np.float64)
         lower, upper = (levels - 0.5 - slack) * steps, (levels + 0.5 + slack) * steps
         lower[:, :, 0, 0] += 1024.0
         upper[:, :, 0, 0] += 1024.0
@@ -293,7 +299,7 @@ def test_a_grey_file_is_reconstructed_within_its_intervals(method: Method) -> No
         subgradient=SubgradientOptions(iterations=10, record_every=3),
     )
     decoded = native.decode(data, settings)
-    check_exact(decoded, jpegio.read(data))
+    check_exact(decoded, jpeg.read(data))
     if method == "mmse":
         assert decoded.result is None
         np.testing.assert_array_equal(decoded.coefficients[0], decoded.problems[0].centres)
@@ -311,7 +317,7 @@ def test_a_grey_file_is_reconstructed_within_its_intervals(method: Method) -> No
 def test_a_colour_file_is_reconstructed_within_its_intervals(method: Method, subsampling: str) -> None:
     data = colour_file(subsampling)
     decoded = native.decode(data, Settings(method=method, pdhg=PdhgOptions(iterations=20)))
-    check_exact(decoded, jpegio.read(data))
+    check_exact(decoded, jpeg.read(data))
 
 
 def test_the_centres_follow_the_data_term() -> None:
@@ -319,7 +325,7 @@ def test_the_centres_follow_the_data_term() -> None:
     # of the bins towards 0, DC's and those of 0 at the middles. The method mmse takes the
     # MMSE centres whatever the data term's.
     data = colour_file("4:2:0")
-    image = jpegio.read(data)
+    image = jpeg.read(data)
     solved = Settings(method="tv", data=DataTerm(centres="midpoint", slack=0.5), pdhg=PdhgOptions(iterations=1))
     middles = native.decode(data, solved)
     check_exact(middles, image, slack=0.5)
@@ -328,8 +334,9 @@ def test_the_centres_follow_the_data_term() -> None:
     for by_default, by_mmse in zip(mmse.coefficients, also.coefficients, strict=True):
         np.testing.assert_array_equal(bits(by_default), bits(by_mmse))
     for component, one, other in zip(image.components, middles.problems, mmse.problems, strict=True):
-        levels = component.coefficients.astype(np.float64)
-        steps = component.quant_table.astype(np.float64)
+        coefficients_in, table = component.levels()
+        levels = coefficients_in.astype(np.float64)
+        steps = table.astype(np.float64)
         middle = levels * steps
         middle[:, :, 0, 0] += 1024.0
         np.testing.assert_array_equal(one.centres, middle)
@@ -347,7 +354,7 @@ def test_the_centres_follow_the_data_term() -> None:
 
 def test_the_weights_are_those_of_the_data_term() -> None:
     # mu / Q^p, one division by the power of the step, which is exact for p of 1 and 2,
-    # and DC's times its weight (docs/math.md, 4.1). The rule's mu is mu_scale times the
+    # and DC's times its weight (docs/MATH.md, 4.1). The rule's mu is mu_scale times the
     # mean of the 64 steps, whose sum is exact and so is its division by 64, to the power 1;
     # in Cb and Cr, the scale is mu_scale times mu_chroma first.
     data = colour_file("4:2:0")
@@ -413,7 +420,7 @@ def test_an_exception_of_the_observer_stops_the_solver_and_is_raised() -> None:
 def test_components_given_as_arrays_solve_as_their_file(kind: str) -> None:
     data = grey_file() if kind == "grey" else colour_file(kind)
     settings = Settings(method="tgv", pdhg=PdhgOptions(iterations=20))
-    from_file, from_arrays = native.decode(data, settings), native.solve(jpegio.read(data), settings)
+    from_file, from_arrays = native.decode(data, settings), native.solve(jpeg.read(data), settings)
     np.testing.assert_array_equal(bits(from_arrays.picture), bits(from_file.picture))
     for one, other in zip(from_arrays.coefficients, from_file.coefficients, strict=True):
         np.testing.assert_array_equal(bits(one), bits(other))
@@ -423,10 +430,11 @@ def test_components_given_as_arrays_solve_as_their_file(kind: str) -> None:
 
 
 def test_changed_components_are_what_is_solved() -> None:
-    image = jpegio.read(grey_file())
+    image = jpeg.read(grey_file())
     (component,) = image.components
-    levels = np.zeros_like(component.coefficients)
-    levels[:, :, 0, 0] = component.coefficients[:, :, 0, 0]
+    given, _ = component.levels()
+    levels = np.zeros_like(given)
+    levels[:, :, 0, 0] = given[:, :, 0, 0]
     changed = dataclasses.replace(image, components=(dataclasses.replace(component, coefficients=levels),))
     decoded = native.solve(changed, Settings(method="mmse"))
     check_exact(decoded, changed)
@@ -591,7 +599,7 @@ def test_the_pnm_rounds_halves_away_from_zero() -> None:
         native.pnm_bytes(np.array([[np.nan]]))
 
 
-BLUE_NOISE = Path(__file__).resolve().parents[2] / "rust" / "unround" / "src" / "blue_noise.rs"
+BLUE_NOISE = Path(__file__).resolve().parents[2] / "crates" / "jpeg-unround" / "src" / "blue_noise.rs"
 SHIFTS = {"apart": [(0, 0), (0, 32), (32, 0), (32, 32)], "together": [(0, 0)] * 4}
 
 
@@ -605,7 +613,7 @@ def blue_noise() -> npt.NDArray[np.int64]:
 
 
 def dithered(value: float, rank: int, scale: int, top: int) -> int:
-    """The level of docs/math.md, 10, in rationals: of y, value times scale exactly, floor(y), or the
+    """The level of docs/MATH.md, 10, in rationals: of y, value times scale exactly, floor(y), or the
     level above where the fraction of y reaches 1 - (2 rank + 1) / 8192; clamped to 0..top."""
     y = Fraction(value) * scale
     whole = math.floor(y)
@@ -704,8 +712,8 @@ def test_the_png_holds_the_pnm_s_samples(
 def test_the_icc_profile_goes_where_it_goes_with_the_picture() -> None:
     rng = np.random.default_rng(73)
     rgb, gray = icc_profile(500, b"RGB "), icc_profile(301, b"GRAY")
-    assert jpegio.check_icc(rgb, 3) is None
-    assert jpegio.check_icc(gray, 1) is None
+    assert jpeg.check_icc(rgb, 3) is None
+    assert jpeg.check_icc(gray, 1) is None
     for picture, profile in [(rng.uniform(0.0, 255.0, size=(4, 5, 3)), rgb), (rng.uniform(0.0, 255.0, (4, 5)), gray)]:
         read = pngfile.read(native.png_bytes(picture, icc_profile=profile))
         assert (read.icc_profile, read.icc_name) == (profile, b"ICC profile")
@@ -718,7 +726,7 @@ def test_the_icc_profile_goes_where_it_goes_with_the_picture() -> None:
     for picture, profile in [(rng.uniform(0.0, 255.0, size=(4, 5)), rgb), (rng.uniform(0.0, 255.0, (4, 5, 3)), gray)]:
         channels = 1 if picture.ndim == 2 else 3
         for refused in (profile, broken):
-            reason = jpegio.check_icc(refused, channels)
+            reason = jpeg.check_icc(refused, channels)
             assert reason
             with pytest.warns(native.UnroundWarning, match="the ICC profile is not written") as caught:
                 data = native.png_bytes(picture, icc_profile=refused)
@@ -789,7 +797,7 @@ def test_the_command_line_writes_the_picture_upright_with_its_profile(tmp_path: 
 
 
 def test_the_conversions_are_jfif_s() -> None:
-    # Against JFIF's exact rationals (docs/math.md, 8), in exact arithmetic, within the
+    # Against JFIF's exact rationals (docs/MATH.md, 8), in exact arithmetic, within the
     # rounding of the library, which may fuse products and sums or not. Each output is a
     # dot product of at most three terms, whose constants are below 2 and within U of the
     # rationals, with a subtraction before a product and a sum after it: gamma(8) times
@@ -835,37 +843,6 @@ def test_the_command_line_runs_through_the_library(tmp_path: Path, capfd: pytest
     assert target.read_bytes() == native.tiff_bytes(decoded.picture)
 
 
-def test_the_c_layer_is_read_through_either_library(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The C layer's own library, where the environment names one, and the reference
-    # implementation's, which passes the same functions on.
-    data = colour_file("4:2:0")
-    own, own_planes = jpegio.read(data), jpegio.decode_planes(data)
-    profiles = [icc_profile(400, b"RGB "), icc_profile(400, b"GRAY"), b"acsp"]
-    own_checks = [jpegio.check_icc(profile, channels) for profile in profiles for channels in (1, 3)]
-    own_libpng = jpegio.libpng_version()
-    monkeypatch.delenv("UNROUND_JPEGIO_LIBRARY", raising=False)
-    jpegio._library.cache_clear()
-    try:
-        _, prefix = jpegio._library()
-        assert prefix == "unround_jpeg_"
-        through, planes = jpegio.read(data), jpegio.decode_planes(data)
-        assert [jpegio.check_icc(profile, channels) for profile in profiles for channels in (1, 3)] == own_checks
-        assert jpegio.libpng_version() == own_libpng
-    finally:
-        jpegio._library.cache_clear()
-    assert own_checks[0] is not None
-    assert own_checks[1] is None
-    assert own_checks[2] is None
-    assert own_libpng.startswith("libpng 1.6.")
-    for field in ("width", "height", "color_space", "max_h_samp_factor", "max_v_samp_factor", "icc_profile"):
-        assert getattr(through, field) == getattr(own, field)
-    for one, other in zip(through.components, own.components, strict=True):
-        np.testing.assert_array_equal(one.coefficients, other.coefficients)
-        np.testing.assert_array_equal(one.quant_table, other.quant_table)
-    for one_plane, other_plane in zip(planes.planes, own_planes.planes, strict=True):
-        np.testing.assert_array_equal(one_plane, other_plane)
-
-
 def png_file(*, sixteen: bool = False, alpha: bool = True) -> bytes:
     """A smooth picture of 12 x 17 pixels, RGB with alpha or grey without, rounded into a PNG file."""
     rows, columns = np.mgrid[0:12, 0:17].astype(np.float64)
@@ -884,7 +861,7 @@ def test_a_png_file_is_reconstructed_within_its_intervals(method: Method, *, six
     decoded = native.decode(data, Settings(method=method, pdhg=PdhgOptions(iterations=60)))
     assert (decoded.input_format, decoded.bits) == ("png", 16 if sixteen else 8)
     assert decoded.picture.shape == (12, 17, 4)
-    assert decoded.color_space is jpegio.ColorSpace.RGB
+    assert decoded.color_space is jpeg.ColorSpace.RGB
     np.testing.assert_array_equal(bits(decoded.planes), bits(np.moveaxis(decoded.picture, -1, 0)))
     np.testing.assert_array_equal(bits(decoded.canvas), bits(decoded.planes))
     assert (decoded.coefficients, decoded.problems) == ((), ())
@@ -906,7 +883,7 @@ def test_a_png_file_decodes_as_the_command_line_writes_it(tmp_path: Path) -> Non
     # A grey file without alpha.
     grey = native.decode(png_file(alpha=False), Settings(pdhg=PdhgOptions(iterations=30)))
     assert grey.picture.shape == (12, 17)
-    assert grey.color_space is jpegio.ColorSpace.GRAYSCALE
+    assert grey.color_space is jpeg.ColorSpace.GRAYSCALE
     assert grey.alpha_result is None
 
 
@@ -930,7 +907,7 @@ def test_what_a_png_file_does_not_take_is_refused() -> None:
 
 def test_a_warning_of_the_reading_is_said() -> None:
     data = grey_file()
-    with pytest.warns(native.UnroundWarning, match="Premature end of JPEG file"):
+    with pytest.warns(native.UnroundWarning, match="its data ends within it"):
         decoded = native.decode(data[:-40], Settings(method="mmse"))
     assert decoded.input_format == "jpeg"
     with pytest.raises(native.UnroundError) as strict:

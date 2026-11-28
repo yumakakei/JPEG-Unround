@@ -1,5 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
 """How good a reconstruction is: PSNR, PSNR-B, 8-bit samples, and how much of it lies in the intervals.
 
 The measures of the experiments, in NumPy. PSNR-B is Yim and Bovik's PSNR with a
@@ -13,7 +18,7 @@ floating point once, rounded to the nearest double, where a logarithm or the fac
 of the BEF needs it. Pictures of floating-point samples are summed in binary64.
 
 The coefficients of a picture are its block DCT by SciPy's orthonormal DCT-II, which
-is the DCT of JPEG (docs/math.md, 1.1); their intervals are those of a component's
+is the DCT of JPEG (docs/MATH.md, 1.1); their intervals are those of a component's
 model as the reference implementation made it (unround.native.Problem), the canvas
 not level-shifted, and DC's with 1024 added.
 """

@@ -2,13 +2,19 @@
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
+#
 #   scripts/comparison-tools.sh
 #
-# Builds the tools that JPEG-Unround is compared against -- jpeg2png, jpegqs,
-# knusperli, and mozjpeg's cjpeg -- from their sources, which it fetches into
-# third_party/src/ (scripts/comparison-tools/CMakeLists.txt says which), with
-# the toolchain of CMakePresets.json; runs each on a small JPEG file; and
-# installs them into third_party/<system>-<processor>/bin.
+# Builds the tools that JPEG-Unround is compared against -- jpeg2png, jpegqs and
+# knusperli -- and the encoders that make the test data, mozjpeg's cjpeg and
+# libjpeg-turbo's, with libjpeg-turbo's djpeg and jpegtran, from their sources,
+# which it fetches into third_party/src/ (scripts/comparison-tools/CMakeLists.txt
+# says which), with Clang, LLD and LLVM's archiver; runs each on a small JPEG
+# file; and installs them into third_party/<system>-<processor>/bin.
 #
 # The build directory is build/comparison-tools/<system>-<processor>. On Linux
 # the LLVM of the build comes first on PATH, as for the build of JPEG-Unround

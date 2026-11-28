@@ -1,13 +1,17 @@
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
+#
 # The Python outside the package -- scripts/, experiments/, ci/ and conformance/ --
 # is held to the rules of the package (python/pyproject.toml).
 extend = "python/pyproject.toml"
 src = ["python/src", "scripts", "experiments", "ci", "conformance"]
-# The feature probes are not held to these rules yet, and the libraries of extern/
-# are others' code.
-extend-exclude = ["tools", "extern"]
+# The sources of the tools compared against are others' code.
+extend-exclude = ["third_party"]
 
 # Command-line programs print, run the tools they are pointed at, and compare with
 # the numbers of formats and of the rules of their task.

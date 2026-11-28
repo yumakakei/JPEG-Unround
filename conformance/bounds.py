@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The tolerances of the conformance cases, from bounds of rounding error (docs/math.md, 9).
+#
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
+"""The tolerances of the conformance cases, from bounds of rounding error (docs/MATH.md, 9).
 
     python conformance/bounds.py [--check] [case ...]
 
@@ -15,7 +20,7 @@ certified, how far one implementation's dual value may lie above the other's pri
 value, and how far the two gaps may lie apart. A case holds them as "tolerance" lines at
 its end: --check computes them again and compares, and without it they are written.
 
-The subgradient method has no such bound (docs/math.md, 9.6): its cases hold a tolerance
+The subgradient method has no such bound (docs/MATH.md, 9.6): its cases hold a tolerance
 measured as a regression check, which is kept as it is.
 
 The norms are those of the reference's values. The fields of an implementation under test
@@ -54,7 +59,7 @@ EPS2_REFERENCE: Final = gamma(9) * (2.0 + gamma(9))
 """The block DCT of the reference: NumPy's products with the 8 x 8 basis, each 1-D output a sum of eight
 products in any order, the basis within u of the exact one."""
 EPS2_TESTED: Final = gamma(6) * (2.0 + gamma(6))
-"""The block DCT of docs/math.md, 1.1, by the even and odd halves, which a conforming implementation computes."""
+"""The block DCT of docs/MATH.md, 1.1, by the even and odd halves, which a conforming implementation computes."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,7 +106,7 @@ class Constants:
     regression_canvas: float = 0.0
     regression_primal: float = 0.0
     one_step: float = 0.0
-    """1 for a case of one iteration from a state given (docs/math.md, 9.3), 0 otherwise."""
+    """1 for a case of one iteration from a state given (docs/MATH.md, 9.3), 0 otherwise."""
 
 
 WHOLE: Final = frozenset({"vector_terms", "tensor_terms", "cells", "primal_terms", "dual_terms", "dual_rounding"})
@@ -117,7 +122,7 @@ def constants_of(fields: Mapping[str, str]) -> Constants:
 
 @dataclass(frozen=True, slots=True)
 class Local:
-    """The Euclidean bounds of the local errors of one iteration of one implementation (docs/math.md, 9.3).
+    """The Euclidean bounds of the local errors of one iteration of one implementation (docs/MATH.md, 9.3).
 
     x, w, p and r are those of the proximal outputs, the tilde point; zeta that of the proximal map's
     output coefficients; state and tilde the bounds, in the norm of the method's metric, of the next
@@ -187,7 +192,7 @@ def local(c: Constants, m: Mapping[str, float], *, tested: bool) -> Local:
 
 def magnitudes(c: Constants) -> float:
     """How far a norm of magnitudes of an iteration may move per unit of the largest difference of the states,
-    the tilde points and the coefficients (docs/math.md, 9.3).
+    the tilde points and the coefficients (docs/MATH.md, 9.3).
 
     Each is the norm of a map of nonnegative weights, of norm at most 8 (the DCT's, |C| (x) |C|),
     tau gamma (1 + 2 sqrt 2) (the terms of the divergences) or sigma gamma sqrt 8 (those of the symmetrized
@@ -219,7 +224,7 @@ class Start:
 
 
 def start(c: Constants, s: Mapping[str, float]) -> Start:
-    """docs/math.md, 9.2."""
+    """docs/MATH.md, 9.2."""
     canvas, field_w, norm = 0.0, 0.0, 0.0
     for tested in (True, False):
         eps2 = EPS2_TESTED if tested else EPS2_REFERENCE
@@ -250,7 +255,7 @@ def evaluation_primal(c: Constants, primal: float) -> float:
 
 
 def evaluation_dual(c: Constants, record: Mapping[str, float]) -> float:
-    """How far the two computed dual values may each lie from their exact ones (docs/math.md, 9.4): the
+    """How far the two computed dual values may each lie from their exact ones (docs/MATH.md, 9.4): the
     reference's by the magnitudes of its terms, and a tested implementation's by their bounds for any dual
     field in its balls, |s c*| at most |s| max(|a|, |b|) and the rest at most mu omega (b - a)^2 / 2 and
     lambda (b - a)."""
@@ -270,7 +275,7 @@ def tolerances(
     records: Mapping[int, Mapping[str, float]],
     iterations: int,
 ) -> Tolerances:
-    """The tolerances of a case (docs/math.md, 9.2 to 9.5)."""
+    """The tolerances of a case (docs/MATH.md, 9.2 to 9.5)."""
     if c.method == "subgradient":
         regression = {n: c.regression_primal * (abs(record["P"]) + 1.0) for n, record in records.items()}
         return Tolerances(canvas=c.regression_canvas, primal=regression)
@@ -280,7 +285,7 @@ def tolerances(
     if c.method == "mmse":
         return Tolerances(canvas=first.x, largest=first.x)
     # ||z||^2 <= tau ||(z, y)||_M^2 / (1 - theta), and ||y||^2 <= sigma ||(z, y)||_M^2 / (1 - theta):
-    # the least of the metric's norm over y for a given z is at y = sigma K z (docs/math.md, 9.1).
+    # the least of the metric's norm over y for a given z is at y = sigma K z (docs/MATH.md, 9.1).
     down = 1.0 / math.sqrt(1.0 - c.root * c.root)
     # state[n] bounds the metric's norm of the two states' difference after n iterations, and
     # tilde[n] that of the two tilde points of iteration n, computed from the states after n - 1.
@@ -333,7 +338,7 @@ def tolerances(
 def one_step(
     c: Constants, s: Mapping[str, float], m: Mapping[str, float], records: Mapping[int, Mapping[str, float]]
 ) -> Tolerances:
-    """The tolerances of one iteration from a state given (docs/math.md, 9.3): the implementations start
+    """The tolerances of one iteration from a state given (docs/MATH.md, 9.3): the implementations start
     within the rounding of the inverse DCT of its coefficients and of the projections of its dual fields,
     and each proximal map, projection and difference of the iteration is Lipschitz with the constant 1, or
     that of the operator, in the Euclidean norm."""

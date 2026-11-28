@@ -1,5 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
 """What the experiments share: the files, the package, the measures, and runs in parallel.
 
 The files are those of the test images (scripts/test_images.py), as each encoder's
@@ -43,7 +48,7 @@ type Array = npt.NDArray[np.float64]
 def use_library(directory: Path) -> None:
     """Points the package at the reference implementation's C interface in the directory, and Python at the package.
 
-    cargo build --release -p unround-capi, in rust/, writes it into rust/target/release;
+    cargo build --release -p unround-capi writes it into target/release;
     the package reads JPEG files through it too. BLAS gets one thread in each process: the
     runs go in parallel, one to a process. Processes started after this inherit all of it.
     """

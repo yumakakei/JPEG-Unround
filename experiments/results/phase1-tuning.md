@@ -67,7 +67,7 @@ $(P - D)/N$ at some iterations, with D the greatest dual value any run of the fi
 
 ### The ratio that the bound of the rate chooses
 
-$(\lVert z^\ast - z^0 \rVert / \lVert y^\ast \rVert)^2$ from the start and the last point of each long run (docs/math.md, 5), with the distances per square root of the number of samples. Median (least to largest) over the images.
+$(\lVert z^\ast - z^0 \rVert / \lVert y^\ast \rVert)^2$ from the start and the last point of each long run (docs/MATH.md, 5), with the distances per square root of the number of samples. Median (least to largest) over the images.
 
 | quality | $(\lVert z^\ast - z^0 \rVert / \lVert y^\ast \rVert)^2$ | $\lVert z^\ast - z^0 \rVert / \sqrt{N}$ | $\lVert y^\ast \rVert / \sqrt{N}$ | last gap per sample |
 |---|---|---|---|---|
@@ -131,7 +131,7 @@ $(P - D)/N$ at some iterations, with D the greatest dual value any run of the fi
 
 ### The ratio that the bound of the rate chooses
 
-$(\lVert z^\ast - z^0 \rVert / \lVert y^\ast \rVert)^2$ from the start and the last point of each long run (docs/math.md, 5), with the distances per square root of the number of samples. Median (least to largest) over the images.
+$(\lVert z^\ast - z^0 \rVert / \lVert y^\ast \rVert)^2$ from the start and the last point of each long run (docs/MATH.md, 5), with the distances per square root of the number of samples. Median (least to largest) over the images.
 
 | quality | $(\lVert z^\ast - z^0 \rVert / \lVert y^\ast \rVert)^2$ | $\lVert z^\ast - z^0 \rVert / \sqrt{N}$ | $\lVert y^\ast \rVert / \sqrt{N}$ | last gap per sample |
 |---|---|---|---|---|

@@ -2,16 +2,21 @@
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
+#
 #   ci/vectorization.sh
 #
 # Checks that the Rust code is vector code of the processor's full width
 # (ci/vectorization.py), for each build that is shipped: on x86-64, the default
-# build (x86-64-v3, AVX2, vectors of 256 bits, rust/.cargo/config.toml) and the
+# build (x86-64-v3, AVX2, vectors of 256 bits, .cargo/config.toml) and the
 # build for AVX-512 (ci/avx512.sh, vectors of 512 bits); on AArch64, NEON (vectors
 # of 128 bits). The assembly of the library, and of
-# rust/unround/examples/vectorization.rs with the kernels one by one, is compiled
+# crates/jpeg-unround/examples/vectorization.rs with the kernels one by one, is compiled
 # as the builds compile the code, with the flags of the build given as ci/avx512.sh
-# gives them, after those of rust/.cargo/config.toml; but with the vectorization of
+# gives them, after those of .cargo/config.toml; but with the vectorization of
 # the remainders of loops at a narrower width turned off, so that what is narrower
 # than the full width is code that the compiler kept from it.
 set -euo pipefail
@@ -37,7 +42,6 @@ aarch64-*)
     ;;
 esac
 
-cd rust
 for build in "${builds[@]}"; do
     read -r name width flags <<<"$build"
     target="target/vectorization-$name"

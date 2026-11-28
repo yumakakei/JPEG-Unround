@@ -1,7 +1,7 @@
 # A conformance case of JPEG-Unround, written by conformance/generate.py: the quantized
 # coefficients of a picture and the options of its reconstruction; what the Python
 # implementation made of them; the exact centres; and what bounds the rounding of that
-# run, from which conformance/bounds.py computes the tolerances at the end (docs/math.md, 9).
+# run, from which conformance/bounds.py computes the tolerances at the end (docs/MATH.md, 9).
 # Each line is a keyword and its values. Numbers are decimal, each double the shortest
 # decimal that reads back as it; an exact centre is hi:lo, two doubles whose sum is the
 # value to about 2^-106 of it.

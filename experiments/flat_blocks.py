@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The weight of flat blocks (docs/math.md, 4.1): TGV with the other defaults, its flat blocks weighing
+#
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
+"""The weight of flat blocks (docs/MATH.md, 4.1): TGV with the other defaults, its flat blocks weighing
 a factor of the others' weights, against the factor 1, on the tuning files.
 
-    python experiments/flat_blocks.py --rust rust/target/release [--data data] [--workers 8]
+    python experiments/flat_blocks.py --rust target/release [--data data] [--workers 8]
         [--cache data/flat-blocks] [--out experiments/results] [--images N] [stage ...]
 
 The reconstructions are the reference implementation's, through the package's binding
 (experiments/common.py). A variant is a factor of the weights of flat blocks and the most AC
 levels not 0 of a flat block (--flat-weight, --flat-levels); the baseline is the factor 1,
 which changes nothing: the model before there were flat blocks (the default is now 0.1, with a
-bound of DC of 1). The stop is TGV's default when the runs were made (STOP; docs/math.md,
+bound of DC of 1). The stop is TGV's default when the runs were made (STOP; docs/MATH.md,
 6.5). The variants of COMPONENT_VARIANTS give each component of a colour
 file its own factor, Y's and then Cb's and Cr's; those of DC_VARIANTS take a block for flat
 only where its DC level is also within a bound of those of the blocks beside it (--flat-dc).
@@ -249,7 +254,7 @@ def report(cache: Path, out: Path) -> None:
     lines = [
         "# The weight of flat blocks",
         "",
-        "`experiments/flat_blocks.py`: TGV with the other defaults (docs/math.md, 4.1, and the stop of 6.5",
+        "`experiments/flat_blocks.py`: TGV with the other defaults (docs/MATH.md, 4.1, and the stop of 6.5",
         "when the runs were made: a ratio of the steps of 3, a gap per sample of 5e-3, at most 5000",
         "iterations), its flat blocks weighing a factor of the others' weights (a block is flat where at",
         "most n of its AC levels are not 0 and, where d is given, its DC level differs from those of the",

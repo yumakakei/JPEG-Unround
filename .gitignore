@@ -1,9 +1,21 @@
-# Build trees
-/build/
-/out/
+# SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
 
-# Rust
+# Build trees: cargo's, and CMake's for the tools compared against (build/)
 target/
+/build/
+
+# Fuzzing: what ci/fuzz.sh writes and grows (fuzz-run/), and what cargo-fuzz
+# writes by itself when it is run by hand
+/fuzz-run/
+/fuzz/libfuzzer/artifacts/
+/fuzz/libfuzzer/corpus/
+/fuzz/libfuzzer/coverage/
 
 # Python
 __pycache__/
@@ -16,8 +28,5 @@ __pycache__/
 # Image data and the sources of the tools compared against
 /data/
 /third_party/
-
-# A local draft of the next commit message
-/COMMIT_MSG.txt
 
 .DS_Store

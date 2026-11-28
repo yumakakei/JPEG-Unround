@@ -1,8 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
+#
 # Builds the tools that JPEG-Unround is compared against -- jpeg2png, jpegqs,
-# knusperli and mozjpeg's cjpeg -- on each of the three systems, and runs each
+# knusperli and mozjpeg's cjpeg -- and libjpeg-turbo's tools on each of the three systems, and runs each
 # on a small JPEG file (scripts/comparison-tools.sh). Comparisons are made on a
 # machine of one's own, where the same script builds them; this workflow keeps
 # the script working everywhere, macOS included, which has no machine of its
@@ -17,9 +22,6 @@ on:
     paths:
       - scripts/comparison-tools.sh
       - scripts/comparison-tools/**
-      - cmake/Libjpeg.cmake
-      - cmake/LLVMToolchain.cmake
-      - extern/**
       - ci/setup.sh
       - .github/workflows/comparison-tools.yml
   workflow_dispatch:

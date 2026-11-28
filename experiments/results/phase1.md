@@ -11,7 +11,7 @@ the repository's history.
 
 ## What there is
 
-- **The mathematics** (`docs/math.md`): the rules of the arithmetic (rational
+- **The mathematics** (`docs/MATH.md`): the rules of the arithmetic (rational
   quantities exact and the same in every implementation, floating point in
   binary64 at least, and the output in binary64 to the last bit); the DCT and
   the quantization constraint set, with JPEG's level shift folded into the DC
@@ -87,7 +87,7 @@ nearer the least points, TV's stops at 5·10⁻⁴ differ by 0.0008 dB in the me
 0.0062 dB in the 90th percentile and 0.014 dB at most, not 0.0083 dB; and no
 tolerance down to 2·10⁻⁴ holds every file to 0.01 dB, with any ratio. Phase 2
 relaxes the method, puts the criterion on the median and the 90th percentile of
-the changes, and chooses the defaults again (docs/math.md, 6.4 and 6.5).
+the changes, and chooses the defaults again (docs/MATH.md, 6.4 and 6.5).
 
 A fixed tolerance fits some files better than others. The gap per sample at
 which the PSNR settles to 0.01 dB differs by a factor of about 400 between the

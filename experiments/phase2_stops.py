@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
 """Phase 2: when the primal-dual method stops, chosen again for the data term of the defaults.
 
-    python experiments/phase2_stops.py --rust rust/target/release [--data data] [--workers 10]
+    python experiments/phase2_stops.py --rust target/release [--data data] [--workers 10]
         [--cache data/phase2/stops-flat] [--out experiments/results] [stage ...]
 
 The reconstructions are the reference implementation's, through the package's binding
-(experiments/common.py), with the library's defaults of the model (docs/math.md, 4.1),
+(experiments/common.py), with the library's defaults of the model (docs/MATH.md, 4.1),
 whose flat blocks weigh a tenth of the others: the defaults of the stop before (FORMER)
 were chosen without them (6.5). A run's name does not say the model, so the cache of
 another model is another directory. The files are the
@@ -26,7 +31,7 @@ photographed colour images in 4:2:0 and 4:4:4. The stages:
   stops       The same files with each variant of VARIANTS, until STOP_FLOORS or for MOST
               iterations: the result where each tolerance is first reached.
   report      The tables, and the variant and the tolerance that the criterion of
-              docs/math.md, 6.5, chooses: stopping changes the PSNR of the binary64
+              docs/MATH.md, 6.5, chooses: stopping changes the PSNR of the binary64
               result, against the reference's last point, by at most LIMITS in the median
               and in the 90th percentile over the files, and the SSIM of its 8-bit samples
               likewise; every file reaches the tolerance; and the references tell it, their
@@ -100,7 +105,7 @@ REFERENCE_FLOORS: Final = {"tv": 2e-6, "tgv": 1e-4}
 VARIANTS: Final[dict[str, tuple[Variant, ...]]] = {"tv": ((3.0, 1.9), (10.0, 1.9)), "tgv": ((3.0, 1.9), (10.0, 1.9))}
 STOP_FLOORS: Final = {"tv": 5e-5, "tgv": 1e-3}
 MOST: Final = 8000
-# The defaults of the stop before (docs/math.md, 6.5), to compare with.
+# The defaults of the stop before (docs/MATH.md, 6.5), to compare with.
 FORMER: Final = {"tv": ((10.0, 1.9), 5e-4), "tgv": ((3.0, 1.9), 5e-3)}
 
 STAGES: Final = ["ratios", "references", "stops", "report"]
@@ -139,12 +144,12 @@ def picture_of(canvas: Array, height: int, width: int) -> Array:
 
 def solve(run: Run) -> dict[str, Any]:
     """Solves a file until the floor or the most iterations: the records' gaps, and where each tolerance is reached."""
-    from unround import jpegio, native  # noqa: PLC0415
+    from unround import jpeg, native  # noqa: PLC0415
     from unround.settings import PdhgOptions, Settings  # noqa: PLC0415
 
     case = run.case
     data = case.jpeg.read_bytes()
-    image = jpegio.read(data)
+    image = jpeg.read(data)
     height, width = image.height, image.width
     original = common.read_original(case.original) if run.measured else None
     tolerances = sorted(TOLERANCES[run.model], reverse=True)
@@ -656,7 +661,7 @@ def report(cache: Path, out: Path) -> None:
         "- Files: the tuning images as libjpeg-turbo encoded them, of four sets: the synthetic greyscale images, the "
         "photographs in grey (BSDS500's train split), and the synthetic and the photographed colour images in 4:2:0 "
         "and 4:4:4.",
-        "- The model is the library's default (docs/math.md, 4.1); the method is the relaxed one of 5, with the "
+        "- The model is the library's default (docs/MATH.md, 4.1); the method is the relaxed one of 5, with the "
         "ratio of the steps $\\tau/\\sigma$ and the relaxation $\\rho$; the gap per sample is that of 6.4 (the partial "
         "gap of 6.6 where samples are free).",
         f"- The reference implementation, {native.version()}; NumPy {np.__version__}, scikit-image "

@@ -1,4 +1,11 @@
-"""The ratio of TGV's steps on pictures of rounded samples (docs/math.md, 11): the synthetic pictures of
+# SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
+"""The ratio of TGV's steps on pictures of rounded samples (docs/MATH.md, 11): the synthetic pictures of
 experiments/rounded_stops.py, reconstructed by the reference implementation's command line at each ratio tau / sigma,
 stopped at the default gap per sample, 1e-4, against the pictures drawn and against a long run.
 

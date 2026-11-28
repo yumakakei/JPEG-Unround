@@ -1,8 +1,0 @@
-# SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
-# SPDX-License-Identifier: GPL-3.0-or-later
-#
-# The Rust toolchain of JPEG-Unround: the latest stable, with clippy and rustfmt.
-[toolchain]
-channel = "stable"
-components = ["clippy", "rustfmt"]
-profile = "minimal"

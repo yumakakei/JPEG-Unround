@@ -1,14 +1,16 @@
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
+#
 # The Python package of JPEG-Unround: the reference implementation (Rust) through
 # its C interface, which ctypes calls, at the path in UNROUND_LIBRARY or in
-# unround/_native of a wheel; and the C layer that reads JPEG files, through that
-# library or its own, which CMake builds as a shared library
-# (-DUNROUND_WITH_PYTHON=ON) and the package finds at the path in
-# UNROUND_JPEGIO_LIBRARY. Its environment is micromamba's (environment.yml at the
-# root of the repository). ci/python.sh builds both libraries and runs ruff, mypy
-# and pytest.
+# unround/_native of a wheel. Its environment is micromamba's (environment.yml at the
+# root of the repository). ci/python.sh builds the library and runs ruff, mypy and
+# pytest.
 
 [build-system]
 requires = ["setuptools>=84"]
@@ -26,7 +28,7 @@ dependencies = ["numpy>=2.5"]
 unround = "unround.native:main"
 
 [project.urls]
-Repository = "https://github.com/yumasansansan/JPEG-Unround"
+Repository = "https://github.com/yumakakei/JPEG-Unround"
 
 [tool.setuptools.packages.find]
 where = ["src"]

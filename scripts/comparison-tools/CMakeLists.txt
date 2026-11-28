@@ -1,10 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
+#
 # The tools that JPEG-Unround is compared against, built from their sources
 # with the toolchain that JPEG-Unround is built with (LLVM: Clang, LLD and
 # LLVM's archivers, which cmake/LLVMToolchain.cmake checks), on Windows, Linux
-# and macOS:
+# and macOS, and libjpeg-turbo's tools, which make the test data:
 #
 #   jpeg2png       victorvde/jpeg2png v1.01                   GPL-3.0-or-later
 #   jpegqs         ilyakurdyukov/jpeg-quantsmooth 1.20260122  LGPL-2.1-or-later
@@ -12,10 +17,11 @@
 #                  (it has no releases), with lodepng         Zlib
 #   mozjpeg-cjpeg  mozilla/mozjpeg v4.1.5: cjpeg, which       IJG, BSD-3-Clause, Zlib
 #                  quantizes with a trellis
+#   libjpeg-turbo-cjpeg, -djpeg, -jpegtran                      IJG, BSD-3-Clause, Zlib
+#                  libjpeg-turbo/libjpeg-turbo 3.2.0
 #
-# jpeg2png and jpegqs read JPEG files with libjpeg-turbo: the one of the
-# submodule extern/libjpeg-turbo, built as JPEG-Unround builds it
-# (cmake/Libjpeg.cmake). jpeg2png writes PNG files with libpng 1.6.58 and zlib
+# jpeg2png and jpegqs read JPEG files with that libjpeg-turbo, built as
+# cmake/Libjpeg.cmake says. jpeg2png writes PNG files with libpng 1.6.58 and zlib
 # 1.3.2.
 #
 # The sources are fetched when the build is configured, each at a commit named
@@ -48,7 +54,7 @@
 # scripts/comparison-tools.sh configures, builds, tests and installs this.
 
 cmake_minimum_required(VERSION 3.30)
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../cmake")
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 set(CMAKE_OSX_DEPLOYMENT_TARGET "26.0" CACHE STRING "Minimum macOS version")
 set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Architectures to build for on macOS")
@@ -158,15 +164,13 @@ unround_fetch(zlib madler/zlib
 unround_fetch(libpng pnggroup/libpng
   3061454d980de7d53608f594194cfac722721d2a "libpng-2.0")                      # v1.6.58
 
-# libjpeg-turbo, as JPEG-Unround builds it: unround::libjpeg, and its cjpeg
-# and djpeg, which the tests below use.
+unround_fetch(libjpeg-turbo libjpeg-turbo/libjpeg-turbo
+  c85e6b905bf237038faa936dab160ebfc5da0344 "IJG AND BSD-3-Clause AND Zlib")  # 3.2.0
+
+# libjpeg-turbo: unround::libjpeg, and its cjpeg, djpeg and jpegtran, which the
+# tests below use and which are installed for the test data.
+set(UNROUND_LIBJPEG_SOURCE "${libjpeg-turbo_SOURCE_DIR}")
 include(Libjpeg)
-execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${UNROUND_LIBJPEG_SOURCE}" rev-parse HEAD
-  OUTPUT_VARIABLE UNROUND_LIBJPEG_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE
-  COMMAND_ERROR_IS_FATAL ANY)
-file(APPEND "${UNROUND_SOURCES_FILE}"
-  "libjpeg-turbo\thttps://github.com/libjpeg-turbo/libjpeg-turbo\t${UNROUND_LIBJPEG_COMMIT}\t"
-  "IJG AND BSD-3-Clause AND Zlib\n")
 
 # --------------------------------------------------------------------------
 # The libraries with builds of their own: zlib, libpng and mozjpeg, each built
@@ -386,6 +390,11 @@ set_source_files_properties("${src}/dct_double.cc" TARGET_DIRECTORY knusperli
 install(TARGETS jpeg2png jpegqs knusperli RUNTIME DESTINATION bin)
 install(PROGRAMS "${UNROUND_MOZJPEG_CJPEG}" DESTINATION bin
   RENAME "mozjpeg-cjpeg${CMAKE_EXECUTABLE_SUFFIX}")
+foreach(tool IN ITEMS CJPEG DJPEG JPEGTRAN)
+  string(TOLOWER "${tool}" name)
+  install(PROGRAMS "${UNROUND_${tool}}" DESTINATION bin
+    RENAME "libjpeg-turbo-${name}${CMAKE_EXECUTABLE_SUFFIX}")
+endforeach()
 install(FILES "${UNROUND_SOURCES_FILE}" DESTINATION .)
 
 # --------------------------------------------------------------------------

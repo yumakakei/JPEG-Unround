@@ -4,7 +4,7 @@ Written by `experiments/phase3_agreement.py`, which ran the Python implementatio
 implementation were removed after it, and are in the repository's history. The reference implementation (Rust), through the package's
 binding, against the Python implementation, on every JPEG file of the test images as libjpeg-turbo and
 mozjpeg wrote them: the synthetic images, and the photographs. Each entry is the worst over the files of
-the group, and each distance a fraction of its bound (1 is the bound), as docs/math.md, 9, derives the
+the group, and each distance a fraction of its bound (1 is the bound), as docs/MATH.md, 9, derives the
 bounds and the conformance cases check them:
 
 - Model to the bit: the files whose intervals, weights of the data term, and centres other than the
@@ -19,7 +19,7 @@ bounds and the conformance cases check them:
   most the other's primal value, within the rounding of both.
 - Gaps: TV's gaps, where certified, against the bound of their difference.
 
-The subgradient method has no bound (docs/math.md, 9.6): its canvas's distance and its primal values'
+The subgradient method has no bound (docs/MATH.md, 9.6): its canvas's distance and its primal values'
 relative difference are those measured. Its direction is the gradient over its norm, and 0 where the
 gradient is 0: on the flat areas of the synthetic pictures, the first iterates of the two
 implementations lie within about $10^{-11}$ of each other, but some tens of thousands of pixels are

@@ -2,11 +2,16 @@
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
+#
 #   ci/avx512.sh [test | measure]
 #
 # Builds the Rust command line (unround) and C API (unround_capi) for x86-64
-# processors with AVX-512, into rust/target/avx512/<triple>/release: the code of
-# the default build, which needs AVX2 and FMA (rust/.cargo/config.toml), compiled
+# processors with AVX-512, into target/avx512/<triple>/release: the code of
+# the default build, which needs AVX2 and FMA (.cargo/config.toml), compiled
 # for x86-64-v4 with vectors of eight doubles. For x86-64-v4 LLVM keeps to vectors
 # of 256 bits unless told otherwise, which -prefer-256-bit turned off does (rustc
 # passes the feature to LLVM, and warns that it does not know it). The target is
@@ -14,7 +19,7 @@
 #
 # With `test`, the tests of the build run too, where the processor has AVX-512F.
 # With `measure`, where the processor has AVX-512F, the speed of the solvers and of
-# their parts (rust/unround/tests/throughput.rs) is measured in the build shipped
+# their parts (crates/jpeg-unround/tests/throughput.rs) is measured in the build shipped
 # and in this one, twice each, one after the other, on the same machine; under
 # GitHub Actions the solvers' figures go into the summary of the run too.
 set -euo pipefail
@@ -30,7 +35,6 @@ esac
 flags='["-C", "target-cpu=x86-64-v4", "-C", "target-feature=-prefer-256-bit"]'
 arguments=(--release --locked --target "$triple" --target-dir target/avx512 --config "target.$triple.rustflags=$flags")
 
-cd rust
 cargo build "${arguments[@]}" -p jpeg-unround -p unround-capi
 ls -l "target/avx512/$triple/release/"
 if [[ "${1:-}" == test ]]; then

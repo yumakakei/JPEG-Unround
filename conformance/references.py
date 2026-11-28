@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Yuma Kakei <yumasansansan@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This file is part of JPEG-Unround. The SPDX lines name its copyright holder
+# and its license, in the machine-readable form of the REUSE specification: the
+# GNU General Public License, version 3 or any later version
+# (LICENSES/GPL-3.0-or-later.txt).
 """Exact values that the implementations are checked against, in 60- and 70-digit decimals.
 
     python conformance/references.py [--out conformance/references] [--check]
 
-Each value is computed from its definition in docs/math.md, in Python's decimals and
+Each value is computed from its definition in docs/MATH.md, in Python's decimals and
 rationals alone, and written as a pair of doubles, hi and lo: hi is the double nearest
 to the value, and lo the double nearest to what remains, so that hi + lo is the value to
 about 2^-106 of it. Nothing of any implementation is used: the values are the oracle.
 
-- basis.txt: the entries of the DCT's basis (docs/math.md, 1.1).
+- basis.txt: the entries of the DCT's basis (docs/MATH.md, 1.1).
 - dct.txt: blocks of integers, and their forward DCT; blocks of coefficients, and their
   inverse DCT.
 - scale.txt: counts of levels (n0, n1, S) and steps, and the maximum-likelihood Laplace
@@ -107,7 +112,7 @@ def dct_lines(basis: list[list[Decimal]]) -> list[str]:
 
 
 def exact_scale(zeros: int, nonzeros: int, odd_sum: int, step: int) -> Decimal:
-    """The maximum-likelihood scale of docs/math.md, 2.1, at 60 digits."""
+    """The maximum-likelihood scale of docs/MATH.md, 2.1, at 60 digits."""
     with localcontext() as context:
         context.prec = 60
         a = zeros + odd_sum + 2 * nonzeros
