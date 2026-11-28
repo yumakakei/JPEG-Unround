@@ -31,7 +31,7 @@ use std::slice;
 
 use jpeg_unround::decode::{self, Component, Decoded, Input, Settings};
 use jpeg_unround::pdhg::{Observer, Record as SolverRecord};
-use jpeg_unround::picture::{self, Projection};
+use jpeg_unround::picture::{self, Clipped, Projection};
 use jpeg_unround::results::{History, Stop};
 use jpeg_unround::rounded::{self, Reconstructed};
 use jpeg_unround::{Error, cli, colour, orientation, output, tiff};
@@ -311,6 +311,8 @@ enum Made {
     Jpeg(Box<Decoded>),
     /// A PNG file's, or a lossless JPEG file's.
     Png(Box<Rounded>),
+    /// A picture projected onto a lossless JPEG file's intervals.
+    Clipped(Box<Clipped>),
 }
 
 /// A PNG file's reconstruction, and its picture's planes: the colours', then the
@@ -354,6 +356,16 @@ impl UnroundResult {
         }
     }
 
+    fn clipped(mut clipped: Clipped) -> Self {
+        let excess = std::mem::take(&mut clipped.excess);
+        let warning = c_string(&clipped.warning);
+        Self {
+            made: Made::Clipped(Box::new(clipped)),
+            warning,
+            excess,
+        }
+    }
+
     fn png(reconstructed: Reconstructed) -> Self {
         let mut planes = reconstructed.colours.picture.clone();
         if let Some(alpha) = &reconstructed.alpha {
@@ -377,15 +389,17 @@ impl UnroundResult {
                 rounded.reconstructed.width,
                 rounded.reconstructed.channels,
             ),
+            Made::Clipped(clipped) => (&clipped.picture, clipped.height, clipped.width, clipped.channels),
         }
     }
 
     /// The picture channel by channel: a JPEG file's canvas cut to it, a PNG file's
-    /// colours and alpha.
+    /// colours and alpha, a lossless file's components.
     fn planes(&self) -> &[f64] {
         match &self.made {
             Made::Jpeg(decoded) => &decoded.planes,
             Made::Png(rounded) => &rounded.planes,
+            Made::Clipped(clipped) => &clipped.planes,
         }
     }
 
@@ -393,6 +407,7 @@ impl UnroundResult {
         match &self.made {
             Made::Jpeg(decoded) => jpeg::color_code(decoded.color_space),
             Made::Png(rounded) => jpeg::color_code(rounded.reconstructed.color_space),
+            Made::Clipped(clipped) => jpeg::color_code(clipped.color_space),
         }
     }
 
@@ -412,6 +427,7 @@ impl UnroundResult {
                 rounded.reconstructed.height,
                 rounded.reconstructed.width,
             ),
+            Made::Clipped(clipped) => (&clipped.planes, clipped.channels, clipped.height, clipped.width),
         }
     }
 
@@ -419,7 +435,7 @@ impl UnroundResult {
     fn decoded(&self) -> Option<&Decoded> {
         match &self.made {
             Made::Jpeg(decoded) => Some(decoded),
-            Made::Png(_) => None,
+            Made::Png(_) | Made::Clipped(_) => None,
         }
     }
 
@@ -436,13 +452,14 @@ impl UnroundResult {
                 stop: rounded.reconstructed.colours.stop,
                 history: &rounded.reconstructed.colours.history,
             }),
+            Made::Clipped(_) => None,
         }
     }
 
     /// The solver of a PNG file's alpha, reconstructed alone.
     fn alpha(&self) -> Option<Solved<'_>> {
         match &self.made {
-            Made::Jpeg(_) => None,
+            Made::Jpeg(_) | Made::Clipped(_) => None,
             Made::Png(rounded) => rounded.reconstructed.alpha.as_ref().map(|alpha| Solved {
                 iterations: alpha.iterations,
                 stop: alpha.stop,
@@ -455,6 +472,7 @@ impl UnroundResult {
         match &self.made {
             Made::Jpeg(decoded) => decoded.icc_profile.as_deref(),
             Made::Png(rounded) => rounded.reconstructed.icc_profile.as_deref(),
+            Made::Clipped(clipped) => clipped.icc_profile.as_deref(),
         }
     }
 
@@ -462,6 +480,7 @@ impl UnroundResult {
         match &self.made {
             Made::Jpeg(decoded) => decoded.exif_orientation,
             Made::Png(rounded) => rounded.reconstructed.exif_orientation,
+            Made::Clipped(clipped) => clipped.exif_orientation,
         }
     }
 
@@ -472,6 +491,7 @@ impl UnroundResult {
                 rounded::Origin::Png => FORMAT_PNG,
                 rounded::Origin::Lossless => FORMAT_LOSSLESS,
             },
+            Made::Clipped(_) => FORMAT_LOSSLESS,
         }
     }
 
@@ -481,6 +501,7 @@ impl UnroundResult {
         match &self.made {
             Made::Jpeg(decoded) => i32::try_from(decoded.bits).unwrap_or(0),
             Made::Png(rounded) => i32::try_from(rounded.reconstructed.bits).unwrap_or(0),
+            Made::Clipped(clipped) => i32::try_from(clipped.bits).unwrap_or(0),
         }
     }
 }
@@ -785,7 +806,28 @@ pub unsafe extern "C" fn unround_project(
         let settings = unsafe { &(*settings).settings };
         // SAFETY: the caller promised that many doubles at samples.
         let given = unsafe { picture(samples, height, width, channels) }?;
-        let input = Input::read(bytes, &settings.read).map_err(|error| (status_of(&error), error.to_string()))?;
+        let image = unround_jpeg::Image::read(bytes, &settings.read).map_err(|error| {
+            let error = Error::Read(error);
+            (status_of(&error), error.to_string())
+        })?;
+        if (u64::from(image.height()), u64::from(image.width())) != (height, width) {
+            return Err((
+                ERROR_OPTIONS,
+                format!(
+                    "a picture of the file is {} x {}, not {height} x {width}",
+                    image.height(),
+                    image.width()
+                ),
+            ));
+        }
+        if image.lossless() {
+            let clipped = picture::project_lossless(&image, settings, given, narrow(channels)?)
+                .map_err(|error| (status_of(&error), error.to_string()))?;
+            // SAFETY: the caller promised result valid for a write.
+            unsafe { deliver(UnroundResult::clipped(clipped), result) };
+            return Ok(());
+        }
+        let input = Input::of_image(&image).map_err(|error| (status_of(&error), error.to_string()))?;
         if (wide(input.height), wide(input.width)) != (height, width) {
             return Err((
                 ERROR_OPTIONS,

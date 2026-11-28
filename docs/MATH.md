@@ -803,7 +803,13 @@ steps outside its interval (1.2, with the settings' slack), 0 within it, where $
 
 **Its projection.** $`P_{\mathcal C}(x)`$ of 4.4: each block's coefficients clipped to their intervals, $`\zeta = \mathrm{clip}(A x, a, b)`$, each cell's samples moved alike by the change of its mean, and the samples beyond the blocks as they are: of the canvases within the intervals, the nearest to $`x`$, its coefficients $`\zeta`$ to the rounding of the DCTs (1.1). The result is the projected canvas cut to the picture, and of a file in YCbCr JFIF's RGB of its planes, as with the reconstructions of 4. The projection moves the samples beyond the picture too, so that the picture cut from it, extended again by repeating its edges, need not lie within the intervals at the blocks that the picture covers in part.
 
-A lossless JPEG file has no coefficients: its intervals are those of its samples (11), and a picture is not projected onto them here.
+**A lossless file.** A lossless JPEG file's intervals are those of its samples (11), and its components are the canvas, which nothing extends: the picture's components are made as above, of the picture itself. Sample $`k`$ of a component lies
+
+```math
+e_k = \max\bigl(0,\ a_k - x_k,\ x_k - b_k\bigr)
+```
+
+levels outside its interval, with the settings' slack, and the projection takes each sample to the nearest within its interval, $`\mathrm{clip}(x_k, a_k, b_k)`$: the box of the intervals is a product of intervals, and the nearest of its points is that of each sample. The result is made of the projected components as a reconstruction's is (8).
 
 ## References
 

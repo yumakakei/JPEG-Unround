@@ -422,7 +422,7 @@ fn excess_lines(output: &Path, names: &[&str], excess: &[Vec<f64>]) -> String {
             "{}: {prefix}{} of {} coefficients of the picture lay outside their intervals{by}",
             output.display(),
             summary.outside,
-            summary.coefficients
+            summary.count
         );
     }
     lines
@@ -531,7 +531,7 @@ fn a_picture_made_elsewhere_is_projected_as_the_library_projects_it() {
             let summary = picture::summary(values);
             format!(
                 "{{\"coefficients\": {}, \"outside\": {}, \"largest\": {:?}}}",
-                summary.coefficients, summary.outside, summary.largest
+                summary.count, summary.outside, summary.largest
             )
         })
         .collect();
@@ -883,5 +883,60 @@ fn a_lossless_file_and_a_twelve_bit_file_are_written_in_their_own_units() {
             .samples,
         levels
     );
+    std::fs::remove_dir_all(&place).expect("the directory is removed");
+}
+
+#[test]
+fn a_picture_is_projected_onto_a_lossless_file_s_samples() {
+    let place = directory("lossless-projection");
+    let input = place.join("in.jpg");
+    let process = unround_jpeg::testing::Process::Lossless {
+        predictor: 1,
+        point_transform: 0,
+        interleaved: true,
+    };
+    let data = written(1, 8, process, None);
+    std::fs::write(&input, &data).expect("the file is written");
+    // A picture of the file's own levels, but for the first sample, four levels high.
+    let image = unround_jpeg::Image::read(&data, &unround_jpeg::Options::default()).expect("read");
+    let mut levels: Vec<u16> = image.components()[0].samples().expect("samples").to_vec();
+    let first = levels[0];
+    levels[0] = first + 4;
+    let made = place.join("made.png");
+    std::fs::write(
+        &made,
+        png_file(
+            Samples::Sixteen(&levels.iter().map(|&level| level * 257).collect::<Vec<_>>()),
+            13,
+            19,
+            1,
+        ),
+    )
+    .expect("the picture is written");
+    let (output, report) = (place.join("out.tif"), place.join("report.json"));
+    let (status, errors) = unround(&[
+        "--project-only",
+        text(&made),
+        "--report",
+        text(&report),
+        text(&input),
+        text(&output),
+    ]);
+    assert_eq!(status, 0, "{errors}");
+    let said = format!(
+        "{}: 1 of 247 samples of the picture lay outside their intervals, by at most 3.500e0 levels",
+        output.display()
+    );
+    assert!(errors.contains(&said), "{errors}");
+    let report = std::fs::read_to_string(&report).expect("the report");
+    assert!(
+        report.contains("\"excess\": [{\"samples\": 247, \"outside\": 1, \"largest\": 3.5}]"),
+        "{report}"
+    );
+    // The result: the levels, the first clipped to the top of its interval.
+    let mut expected: Vec<f64> = levels.iter().map(|&level| f64::from(level)).collect();
+    expected[0] = (f64::from(first) + 0.5).next_down();
+    let tiff = tiff::float64(&expected, 13, 19, 1, tiff::Photometric::Plain, None).expect("a file");
+    assert_eq!(std::fs::read(&output).expect("the result"), tiff.bytes);
     std::fs::remove_dir_all(&place).expect("the directory is removed");
 }

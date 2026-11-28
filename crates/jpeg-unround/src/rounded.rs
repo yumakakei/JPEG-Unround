@@ -75,7 +75,7 @@ pub fn is_png(data: &[u8]) -> bool {
 /// (0 where it follows the rule, which is JPEG's), and `--slack`, in levels. The other
 /// options of the data term are those of JPEG's DCT, and are refused where they are
 /// not their defaults.
-fn data_of(settings: &Settings) -> Result<Data, Error> {
+pub(crate) fn data_of(settings: &Settings) -> Result<Data, Error> {
     let [term] = settings.data.as_slice() else {
         return Err(Error::Options(
             "a picture of rounded samples takes one value of each option of the data term, not one for each \
@@ -214,6 +214,137 @@ pub fn reconstruct(
     })
 }
 
+/// A lossless JPEG file's components as a picture of rounded samples: their model, and
+/// what the file says of them.
+#[derive(Debug, Clone)]
+pub(crate) struct Lossless {
+    /// The intervals and centres of the components' samples.
+    pub(crate) model: Model,
+    /// Rows.
+    pub(crate) height: usize,
+    /// Columns.
+    pub(crate) width: usize,
+    /// The bits of the samples.
+    pub(crate) bits: u32,
+    /// The point transform.
+    pub(crate) point_transform: u32,
+    /// The color space of the components.
+    pub(crate) color_space: ColorSpace,
+    /// The components: 1, 3 or 4.
+    pub(crate) channels: usize,
+    /// Whether the file has Adobe's segment, and so holds the complements of its inks.
+    pub(crate) adobe: bool,
+}
+
+impl Lossless {
+    /// The model of a lossless JPEG file's components with the data term `terms`
+    /// (docs/MATH.md, 11).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Unsupported`] for a file that is not lossless, whose components differ
+    /// in their sampling factors, or of no color space it names; [`Error::Options`] for
+    /// a data term out of its range.
+    pub(crate) fn of_image(image: &Image, terms: &Data) -> Result<Self, Error> {
+        if image.process() != Process::Lossless {
+            return Err(Error::Unsupported("the file is not a lossless JPEG file".into()));
+        }
+        let components = image.components();
+        let Some(first) = components.first() else {
+            return Err(Error::Unsupported("a lossless JPEG file without a component".into()));
+        };
+        if components.iter().any(|component| {
+            (component.h_samp_factor(), component.v_samp_factor()) != (first.h_samp_factor(), first.v_samp_factor())
+        }) {
+            return Err(Error::Unsupported(
+                "a lossless JPEG file whose components differ in their sampling factors is not reconstructed: it does \
+                 not say how its encoder made the smaller components"
+                    .into(),
+            ));
+        }
+        let color_space = image.color_space();
+        let channels = match color_space {
+            ColorSpace::Grayscale => 1,
+            ColorSpace::YCbCr | ColorSpace::Rgb => 3,
+            ColorSpace::Cmyk | ColorSpace::Ycck => 4,
+            ColorSpace::Other => {
+                return Err(Error::Unsupported(format!(
+                    "a lossless JPEG file of {} components, of no color space it names, is not reconstructed",
+                    components.len()
+                )));
+            }
+        };
+        if components.len() != channels {
+            return Err(Error::Unsupported(format!(
+                "a file of the color space {color_space:?} has {channels} components, not {}",
+                components.len()
+            )));
+        }
+        let (height, width) = (
+            usize::try_from(image.height()).unwrap_or(0),
+            usize::try_from(image.width()).unwrap_or(0),
+        );
+        let bits = u32::from(image.precision());
+        let point_transform = u32::from(first.point_transform());
+        let mut levels = Vec::with_capacity(channels * height * width);
+        for component in components {
+            let samples = component.samples().unwrap_or(&[]);
+            let across = usize::try_from(component.width()).unwrap_or(0);
+            if across < width || samples.len() < across * height {
+                return Err(Error::Unsupported("a component smaller than its picture".into()));
+            }
+            for row in samples.chunks_exact(across).take(height) {
+                levels.extend_from_slice(&row[..width]);
+            }
+        }
+        let model = Model::of_lossless(&levels, (channels, height, width), bits, point_transform, terms)?;
+        Ok(Self {
+            model,
+            height,
+            width,
+            bits,
+            point_transform,
+            color_space,
+            channels,
+            adobe: image.adobe_transform().is_some(),
+        })
+    }
+
+    /// The picture of the components' planes, one after another: of a file in YCbCr
+    /// JFIF's RGB, of one in CMYK or YCCK its inks, of a greyscale or RGB file the
+    /// components themselves, interleaved (docs/MATH.md, 8).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Options`] for planes not of the components' size.
+    pub(crate) fn picture_of(&self, planes: &[f64]) -> Result<Vec<f64>, Error> {
+        let (height, width, bits) = (self.height, self.width, self.bits);
+        match self.color_space {
+            ColorSpace::YCbCr => colour::to_rgb(planes, height, width, bits),
+            ColorSpace::Cmyk | ColorSpace::Ycck => colour::to_inks(
+                planes,
+                height,
+                width,
+                bits,
+                (self.color_space == ColorSpace::Ycck, self.adobe),
+            ),
+            _ => {
+                let plane = height * width;
+                if planes.len() != self.channels * plane {
+                    return Err(Error::Options(format!(
+                        "{} planes of {height} x {width}, not {} samples",
+                        self.channels,
+                        planes.len()
+                    )));
+                }
+                let mut interleaved = vec![0.0; self.channels * plane];
+                interleave(&mut interleaved, self.channels, 0, planes, plane);
+                Ok(interleaved)
+            }
+        }
+    }
+}
+
 /// Reconstructs a lossless JPEG file by the settings, its components as one picture
 /// of rounded samples with the settings' weights of the channels (docs/MATH.md, 11),
 /// and makes its picture of them: of a file in YCbCr JFIF's RGB, of one in CMYK or
@@ -229,86 +360,19 @@ pub fn reconstruct_lossless(
     settings: &Settings,
     observer: Option<&mut Observer<'_>>,
 ) -> Result<Reconstructed, Error> {
-    if image.process() != Process::Lossless {
-        return Err(Error::Unsupported("the file is not a lossless JPEG file".into()));
-    }
-    let components = image.components();
-    let Some(first) = components.first() else {
-        return Err(Error::Unsupported("a lossless JPEG file without a component".into()));
-    };
-    if components.iter().any(|component| {
-        (component.h_samp_factor(), component.v_samp_factor()) != (first.h_samp_factor(), first.v_samp_factor())
-    }) {
-        return Err(Error::Unsupported(
-            "a lossless JPEG file whose components differ in their sampling factors is not reconstructed: it does not \
-             say how its encoder made the smaller components"
-                .into(),
-        ));
-    }
-    let color_space = image.color_space();
-    let expected = match color_space {
-        ColorSpace::Grayscale => 1,
-        ColorSpace::YCbCr | ColorSpace::Rgb => 3,
-        ColorSpace::Cmyk | ColorSpace::Ycck => 4,
-        ColorSpace::Other => {
-            return Err(Error::Unsupported(format!(
-                "a lossless JPEG file of {} components, of no color space it names, is not reconstructed",
-                components.len()
-            )));
-        }
-    };
-    if components.len() != expected {
-        return Err(Error::Unsupported(format!(
-            "a file of the color space {color_space:?} has {expected} components, not {}",
-            components.len()
-        )));
-    }
-    let terms = data_of(settings)?;
+    let lossless = Lossless::of_image(image, &data_of(settings)?)?;
     let method = method_of(settings)?;
-    let (height, width) = (
-        usize::try_from(image.height()).unwrap_or(0),
-        usize::try_from(image.width()).unwrap_or(0),
-    );
-    let bits = u32::from(image.precision());
-    let point_transform = u32::from(first.point_transform());
-    let plane = height * width;
-    let mut levels = Vec::with_capacity(expected * plane);
-    for component in components {
-        let samples = component.samples().unwrap_or(&[]);
-        let across = usize::try_from(component.width()).unwrap_or(0);
-        if across < width || samples.len() < across * height {
-            return Err(Error::Unsupported("a component smaller than its picture".into()));
-        }
-        for row in samples.chunks_exact(across).take(height) {
-            levels.extend_from_slice(&row[..width]);
-        }
-    }
-    let model = Model::of_lossless(&levels, (expected, height, width), bits, point_transform, &terms)?;
-    let solution = samples::solve(&model, method, &settings.pdhg, observer)?;
-    let picture = match color_space {
-        ColorSpace::YCbCr => colour::to_rgb(&solution.picture, height, width, bits)?,
-        ColorSpace::Cmyk | ColorSpace::Ycck => colour::to_inks(
-            &solution.picture,
-            height,
-            width,
-            bits,
-            (color_space == ColorSpace::Ycck, image.adobe_transform().is_some()),
-        )?,
-        _ => {
-            let mut interleaved = vec![0.0; expected * plane];
-            interleave(&mut interleaved, expected, 0, &solution.picture, plane);
-            interleaved
-        }
-    };
+    let solution = samples::solve(&lossless.model, method, &settings.pdhg, observer)?;
+    let picture = lossless.picture_of(&solution.picture)?;
     Ok(Reconstructed {
         origin: Origin::Lossless,
         picture,
-        height,
-        width,
-        channels: expected,
-        bits,
-        point_transform,
-        color_space,
+        height: lossless.height,
+        width: lossless.width,
+        channels: lossless.channels,
+        bits: lossless.bits,
+        point_transform: lossless.point_transform,
+        color_space: lossless.color_space,
         icc_profile: image.icc_profile().map(<[u8]>::to_vec),
         exif_orientation: i32::from(image.exif_orientation()),
         colours: solution,

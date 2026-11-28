@@ -967,3 +967,31 @@ def test_python_runs_the_command_line(tmp_path: Path) -> None:
     assert completed.returncode == 0, completed.stderr
     decoded = unround.decode(source, Settings(method="mmse"))
     assert target.read_bytes() == native.tiff_bytes(decoded.picture)
+
+
+def lossless_grey(height: int = 3, width: int = 5) -> bytes:
+    """A lossless JPEG file of 8 bits whose every sample is 128: SOF3, the predictor 1, and one
+    Huffman code, of the difference 0, for every sample (T.81 H)."""
+    frame = bytes([0xFF, 0xC3, 0, 11, 8, 0, height, 0, width, 1, 1, 0x11, 0])
+    table = bytes([0xFF, 0xC4, 0, 20, 0x00, 1, *([0] * 15), 0])
+    scan = bytes([0xFF, 0xDA, 0, 8, 1, 1, 0x00, 1, 0, 0])
+    count = height * width
+    bits = "0" * count + "1" * (-count % 8)
+    data = bytes(int(bits[index : index + 8], 2) for index in range(0, len(bits), 8))
+    return b"\xff\xd8" + frame + table + scan + data + b"\xff\xd9"
+
+
+def test_a_picture_is_projected_onto_a_lossless_file_s_samples() -> None:
+    data = lossless_grey()
+    image = jpeg.read(data)
+    assert (image.process, image.precision) == (jpeg.Process.LOSSLESS, 8)
+    picture = np.full((3, 5), 128.0)
+    picture[1, 2] = 130.0
+    projected = native.project(picture, data)
+    assert (projected.input_format, projected.bits, projected.result) == ("jpeg", 8, None)
+    assert projected.excess is not None
+    (excess,) = projected.excess
+    assert excess.shape == (3, 5)
+    assert excess[1, 2] == pytest.approx(1.5, abs=1e-12)
+    assert np.count_nonzero(excess) == 1
+    assert projected.picture[1, 2] == np.nextafter(128.5, 0.0)

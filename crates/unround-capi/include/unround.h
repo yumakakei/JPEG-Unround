@@ -151,10 +151,13 @@ unround_status unround_solve(const unround_input* input, const unround_settings*
 
 // Measures a picture against a JPEG file's intervals, with the settings' slack, and
 // projects it onto them (docs/MATH.md, 12), into *result, which unround_result_free
-// frees. The picture, height x width x channels binary64 samples interleaved, is of
-// the file's size as the file stores it, before its EXIF orientation: greyscale, or of
-// a file in colour RGB. The result is the projection, as a reconstruction without a
-// solver, and holds the picture's excess (unround_result_excess).
+// frees. The picture, height x width x channels binary64 samples interleaved in the
+// units of the file's samples, is of the file's size as the file stores it, before its
+// EXIF orientation: greyscale, of a file in CMYK or YCCK its inks, or of another file
+// in colour RGB. Of a lossless file, its components are clipped to the intervals of
+// its samples (a result of UNROUND_FORMAT_LOSSLESS). The result is the projection, as
+// a reconstruction without a solver, and holds the picture's excess
+// (unround_result_excess).
 unround_status unround_project(const uint8_t* data, size_t size, const unround_settings* settings,
                                const double* picture, uint64_t height, uint64_t width, uint64_t channels,
                                unround_result** result, char* message, size_t message_size);
@@ -237,8 +240,9 @@ const char* unround_result_warning(const unround_result* result);
 
 // How far each coefficient of a component of the picture given to unround_project lay
 // outside its interval, in steps (0 within it), count of them, 64 to a block in
-// natural order; null for the result of a reconstruction, or a component that is not
-// there.
+// natural order; of a lossless file, how far each sample of the component lay outside,
+// in levels, row by row; null for the result of a reconstruction, or a component that
+// is not there.
 const double* unround_result_excess(const unround_result* result, uint64_t component, uint64_t* count);
 
 // ---------------------------------------------------------------------------

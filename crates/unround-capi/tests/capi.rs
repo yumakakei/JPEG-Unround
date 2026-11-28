@@ -1093,3 +1093,63 @@ fn a_lossless_file_and_a_file_of_inks_say_what_they_are() {
     free_result(result);
     free_settings(made);
 }
+
+#[test]
+fn a_picture_is_projected_onto_a_lossless_file_s_samples() {
+    use unround_jpeg::testing::{self, Component, Data, Entropy, File, Process};
+    let mut file = File {
+        width: 5,
+        height: 3,
+        precision: 8,
+        components: vec![Component {
+            id: 1,
+            h: 1,
+            v: 1,
+            quant_slot: 0,
+        }],
+        quant_tables: [None; 4],
+        process: Process::Lossless {
+            predictor: 1,
+            point_transform: 0,
+            interleaved: true,
+        },
+        entropy: Entropy::Huffman { optimized: true },
+        ..File::default()
+    };
+    file.data = Data::Samples(vec![(0..15).map(|index| index * 17).collect()]);
+    let data = testing::write(&file).expect("a file");
+    let picture: Vec<f64> = (0..15)
+        .map(|index| f64::from(index * 17) + if index == 7 { -2.0 } else { 0.25 })
+        .collect();
+    let made = settings(&[]).expect("settings");
+    let mut result: *mut UnroundResult = ptr::null_mut();
+    let mut message = vec![c_char::default(); 512];
+    // SAFETY: the data, the picture and the message are valid for their sizes, made are
+    // live settings, and result is valid for a write.
+    let status = unsafe {
+        capi::unround_project(
+            data.as_ptr(),
+            data.len(),
+            made,
+            picture.as_ptr(),
+            3,
+            5,
+            1,
+            &raw mut result,
+            message.as_mut_ptr(),
+            message.len(),
+        )
+    };
+    assert_eq!(status, capi::OK);
+    assert_eq!(file_of(result), (capi::FORMAT_LOSSLESS, 8, COLOR_GRAYSCALE, 0, 0));
+    let mut count = 0;
+    // SAFETY: result is live, and count is valid for a write.
+    let excess = unsafe { capi::unround_result_excess(result, 0, &raw mut count) };
+    assert_eq!(count, 15);
+    // SAFETY: the excess holds count doubles while the result lives.
+    let excess = unsafe { slice::from_raw_parts(excess, 15) };
+    assert_eq!(excess.iter().filter(|&&value| value > 0.0).count(), 1);
+    assert!((excess[7] - 1.5).abs() < 1e-12, "{}", excess[7]);
+    free_result(result);
+    free_settings(made);
+}

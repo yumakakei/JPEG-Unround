@@ -76,6 +76,7 @@ _MESSAGE_SIZE: Final = 4096
 _BLOCK_SIZE: Final = 64
 _CHANNELS: Final = 3
 _FORMAT_PNG: Final = 2
+_FORMAT_LOSSLESS: Final = 3
 
 
 class _Record(ctypes.Structure):
@@ -494,9 +495,11 @@ class Decoded:
     intervals, and problems their models; a PNG file has none. result is the solver's,
     None for the decoder of the centres; of a PNG file, its colours' solver, and
     alpha_result its alpha's, reconstructed alone. input_format is "jpeg" or "png", and
-    bits the bits of the file's samples (8 of a JPEG file). Of a projection (project),
-    excess holds how far each coefficient of the picture given lay outside its interval,
-    in steps, component by component, as the coefficients are laid out; None otherwise.
+    bits the bits of the file's samples, whose units the picture is in (8 or 12 of a JPEG
+    file of the DCT, 2 to 16 of a lossless one). Of a projection (project), excess holds how
+    far each coefficient of the picture given lay outside its interval, in steps, component
+    by component, as the coefficients are laid out; of a lossless file, how far each sample
+    of its components lay outside, in levels, (height, width) each; None otherwise.
     """
 
     picture: Array
@@ -612,7 +615,11 @@ def _decoded(library: ctypes.CDLL, result: ctypes.c_void_p) -> Decoded:
     planes = _checked(planes_pointer, planes_count, (count, rows, columns))
     canvas = _copy(canvas_pointer, (count, int(canvas_height.value), int(canvas_width.value)))
     components = [_problem(library, result, index) for index in range(int(library.unround_result_components(result)))]
-    excess = _excess(library, result, [coefficients.shape for coefficients, _ in components])
+    shapes = [coefficients.shape for coefficients, _ in components]
+    if not shapes and int(library.unround_result_format(result)) == _FORMAT_LOSSLESS:
+        # A lossless file's excess: of each component's samples, row by row.
+        shapes = [(rows, columns)] * count
+    excess = _excess(library, result, shapes)
     profile_size = ctypes.c_uint64()
     profile = library.unround_result_icc_profile(result, ctypes.byref(profile_size))
     warning = (library.unround_result_warning(result) or b"").decode("utf-8", "replace")
@@ -737,12 +744,15 @@ def project(  # noqa: PLR0913 -- the picture, the file, the settings, and the li
 ) -> Decoded:
     """Measures a picture against a JPEG file's intervals, and projects it onto them (docs/MATH.md, 12).
 
-    picture is of the file's size as the file stores it, before its EXIF orientation:
-    (height, width) of a greyscale file, or (height, width, 3) of RGB of a file in colour,
-    made elsewhere, by another decoder, say. Its canvas is made as an encoder makes a
-    file's, and the settings' slack widens the intervals. The result is the projection, as
-    a reconstruction without a solver (result is None), and its excess holds the picture's:
-    how far each coefficient lay outside its interval, in steps. A picture of another size
+    picture is of the file's size as the file stores it, before its EXIF orientation, in the
+    units of its samples: (height, width) of a greyscale file, (height, width, 4) of the inks
+    of a file in CMYK or YCCK, or (height, width, 3) of RGB of another file in colour, made
+    elsewhere, by another decoder, say. Its canvas is made as an encoder makes a file's,
+    and the settings' slack widens the intervals. The result is the projection, as a
+    reconstruction without a solver (result is None), and its excess holds the picture's:
+    how far each coefficient lay outside its interval, in steps; of a lossless file, whose
+    components are clipped to the intervals of their samples, how far each sample lay
+    outside, in levels. A picture of another size
     or of other channels, and options out of their ranges, raise UnroundError.
     """
     library = _library()

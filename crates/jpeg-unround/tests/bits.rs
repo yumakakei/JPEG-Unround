@@ -363,3 +363,61 @@ fn levels_of_other_bits_are_made_exactly() {
         }
     }
 }
+
+#[test]
+fn a_picture_is_clipped_to_a_lossless_file_s_intervals() {
+    let mut numbers = Numbers(6);
+    // Grey, 8 bits, the point transform 2: level u stands for u - 1/2 to u + 7/2.
+    let file = lossless_file(&mut numbers, 8, 2, vec![component(1, 1, 1, 0)]);
+    let image = Image::read(
+        &testing::write(&file).expect("a file"),
+        &unround_jpeg::Options::default(),
+    )
+    .expect("read");
+    let Data::Samples(samples) = &file.data else {
+        panic!("samples");
+    };
+    let offsets = [-3.0, -0.5, -0.25, 0.0, 1.5, 3.25, 3.5, 6.0];
+    let picture: Vec<f64> = samples[0]
+        .iter()
+        .zip(offsets.iter().cycle())
+        .map(|(&level, &offset)| f64::from(level) + offset)
+        .collect();
+    let plain = Settings::default();
+    let clipped = jpeg_unround::picture::project_lossless(&image, &plain, &picture, 1).expect("projected");
+    assert_eq!((clipped.bits, clipped.point_transform, clipped.channels), (8, 2, 1));
+    for ((&given, &level), (&made, &excess)) in picture
+        .iter()
+        .zip(&samples[0])
+        .zip(clipped.picture.iter().zip(&clipped.excess[0]))
+    {
+        let low = (f64::from(level) - 0.5).max(0.0);
+        let high = if level == 252 {
+            255.0
+        } else {
+            (f64::from(level) + 3.5).next_down()
+        };
+        assert_eq!(made, given.clamp(low, high), "{given} for {level}");
+        assert_eq!(excess, (low - given).max(given - high).max(0.0), "{given} for {level}");
+    }
+    // The projection is idempotent, and lies within the intervals.
+    let again = jpeg_unround::picture::project_lossless(&image, &plain, &clipped.picture, 1).expect("projected");
+    assert_eq!(again.picture, clipped.picture);
+    assert!(again.excess[0].iter().all(|&excess| excess == 0.0));
+    // In YCbCr, the picture's YCbCr of JFIF: a reconstruction lies within its intervals,
+    // to within the rounding of the conversions.
+    let three = vec![component(1, 1, 1, 0), component(2, 1, 1, 0), component(3, 1, 1, 0)];
+    let file = lossless_file(&mut numbers, 8, 0, three);
+    let image = Image::read(
+        &testing::write(&file).expect("a file"),
+        &unround_jpeg::Options::default(),
+    )
+    .expect("read");
+    let made = rounded::reconstruct_lossless(&image, &settings(Method::Tv), None).expect("made");
+    let clipped = jpeg_unround::picture::project_lossless(&image, &plain, &made.picture, 3).expect("projected");
+    assert_eq!(clipped.color_space, ColorSpace::YCbCr);
+    assert!(clipped.excess.iter().flatten().all(|&excess| excess < 1e-9));
+    // A picture of other channels is refused.
+    let refused = jpeg_unround::picture::project_lossless(&image, &plain, &made.picture[..13 * 19], 1);
+    assert!(matches!(refused, Err(Error::Options(_))), "{refused:?}");
+}

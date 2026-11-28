@@ -1424,7 +1424,29 @@ fn scaled(levels: &[u16], bits: u32, target: u32) -> Vec<f64> {
 /// `PICTURE` as a projection takes it (docs/CLI.md): its samples as the file stores
 /// the picture, of the file's channels, interleaved, and the first warning of its
 /// reading; status 1 where it is not read, or not taken.
-fn picture_of(command: &Command, path: &Path, input: &Input) -> Result<(Vec<f64>, String), (u8, String)> {
+/// What a picture to project is measured against: the file's size, the bits of its
+/// samples, its channels and its EXIF orientation.
+struct Target {
+    height: usize,
+    width: usize,
+    bits: u32,
+    channels: usize,
+    exif_orientation: i32,
+}
+
+impl Target {
+    fn of_input(input: &Input) -> Self {
+        Self {
+            height: input.height,
+            width: input.width,
+            bits: input.bits,
+            channels: picture::channels_of(input),
+            exif_orientation: input.exif_orientation,
+        }
+    }
+}
+
+fn picture_of(command: &Command, path: &Path, input: &Target) -> Result<(Vec<f64>, String), (u8, String)> {
     let not_taken = |message: String| (1, format!("{}: {message}", path.display()));
     let data = read_input(path).map_err(|error| not_taken(error.to_string()))?;
     if !rounded::is_png(&data) {
@@ -1432,7 +1454,7 @@ fn picture_of(command: &Command, path: &Path, input: &Input) -> Result<(Vec<f64>
     }
     let png = crate::png::read(&data, command.settings.read.max_pixels)
         .map_err(|error| not_taken(format!("the picture is not read: {error}")))?;
-    let channels = picture::channels_of(input);
+    let channels = input.channels;
     if channels == 4 {
         return Err(not_taken(
             "a picture of inks is not taken: the picture to project is a PNG file, which holds no inks".into(),
@@ -1519,20 +1541,36 @@ fn component_names(space: ColorSpace) -> &'static [&'static str] {
 }
 
 /// What standard error says of a component's excess.
-fn excess_line(output: &Path, name: &str, summary: &Summary) -> String {
+fn excess_line(output: &Path, name: &str, summary: &Summary, lossless: bool) -> String {
+    let (values, unit) = if lossless {
+        ("samples", "levels")
+    } else {
+        ("coefficients", "steps")
+    };
     let mut line = format!("{}: ", output.display());
     if !name.is_empty() {
         let _ = write!(line, "{name}: ");
     }
     let _ = write!(
         line,
-        "{} of {} coefficients of the picture lay outside their intervals",
-        summary.outside, summary.coefficients
+        "{} of {} {values} of the picture lay outside their intervals",
+        summary.outside, summary.count
     );
     if summary.outside > 0 {
-        let _ = write!(line, ", by at most {:.3e} steps", summary.largest);
+        let _ = write!(line, ", by at most {:.3e} {unit}", summary.largest);
     }
     line
+}
+
+/// What a projection's report and standard error say of the file projected onto.
+struct Projected<'a> {
+    height: usize,
+    width: usize,
+    color_space: ColorSpace,
+    bits: u32,
+    exif_orientation: i32,
+    lossless: bool,
+    warning: &'a str,
 }
 
 /// The report of a projection, as a JSON object (docs/CLI.md): the picture, the
@@ -1540,7 +1578,7 @@ fn excess_line(output: &Path, name: &str, summary: &Summary) -> String {
 fn report_projection(
     command: &Command,
     picture: &Path,
-    decoded: &Decoded,
+    decoded: &Projected<'_>,
     summaries: &[Summary],
     outcome: &Outcome,
 ) -> String {
@@ -1573,8 +1611,9 @@ fn report_projection(
         .iter()
         .map(|summary| {
             format!(
-                "{{\"coefficients\": {}, \"outside\": {}, \"largest\": {}}}",
-                summary.coefficients,
+                "{{\"{}\": {}, \"outside\": {}, \"largest\": {}}}",
+                if decoded.lossless { "samples" } else { "coefficients" },
+                summary.count,
                 summary.outside,
                 json_number(summary.largest)
             )
@@ -1604,14 +1643,110 @@ fn run_projection(command: &Command, picture_path: &Path, data: &[u8]) -> Result
             ),
         ));
     }
-    let input = Input::read(data, &command.settings.read).map_err(named)?;
-    let (samples, warning) = picture_of(command, picture_path, &input)?;
+    let image = Image::read(data, &command.settings.read).map_err(|error| named(Error::Read(error)))?;
+    if image.lossless() {
+        return run_lossless_projection(command, picture_path, &image);
+    }
+    let input = Input::of_image(&image).map_err(named)?;
+    let (samples, warning) = picture_of(command, picture_path, &Target::of_input(&input))?;
     let projection =
         picture::project(&input, &command.settings, &samples, picture::channels_of(&input)).map_err(named)?;
-    let (written, mut outcome) = write(command, &projection.decoded)?;
+    let (written, outcome) = write(command, &projection.decoded)?;
+    let decoded = &projection.decoded;
+    let projected = Projected {
+        height: decoded.height,
+        width: decoded.width,
+        color_space: decoded.color_space,
+        bits: decoded.bits,
+        exif_orientation: decoded.exif_orientation,
+        lossless: false,
+        warning: &decoded.warning,
+    };
+    finish_projection(
+        command,
+        picture_path,
+        (&written, outcome, &warning),
+        &projected,
+        &projection.excess,
+    )
+}
+
+/// Runs a command of `--project-only` onto a lossless file: the picture's components
+/// clipped to the intervals of its samples.
+fn run_lossless_projection(command: &Command, picture_path: &Path, image: &Image) -> Result<(), (u8, String)> {
+    let named = |error: Error| {
+        let status = match error {
+            Error::Options(_) => 2,
+            _ => 1,
+        };
+        (status, format!("{}: {error}", command.input.display()))
+    };
+    let channels = match image.color_space() {
+        ColorSpace::Grayscale => 1,
+        ColorSpace::Cmyk | ColorSpace::Ycck => 4,
+        _ => 3,
+    };
+    let target = Target {
+        height: usize::try_from(image.height()).unwrap_or(0),
+        width: usize::try_from(image.width()).unwrap_or(0),
+        bits: u32::from(image.precision()),
+        channels,
+        exif_orientation: i32::from(image.exif_orientation()),
+    };
+    let (samples, warning) = picture_of(command, picture_path, &target)?;
+    let clipped = picture::project_lossless(image, &command.settings, &samples, channels).map_err(named)?;
+    let (written, oriented, icc_profile) = write_picture(
+        command,
+        Picture {
+            samples: Cow::Borrowed(clipped.picture.as_slice()),
+            height: clipped.height,
+            width: clipped.width,
+            channels: clipped.channels,
+            bits: clipped.bits,
+            photometric: Photometric::Plain,
+            icc_profile: clipped.icc_profile.as_deref(),
+            exif_orientation: clipped.exif_orientation,
+        },
+    )?;
+    let outcome = Outcome {
+        oriented,
+        icc_profile,
+        warnings: [&clipped.warning, &written.warning]
+            .into_iter()
+            .filter(|warning| !warning.is_empty())
+            .cloned()
+            .collect(),
+    };
+    let projected = Projected {
+        height: clipped.height,
+        width: clipped.width,
+        color_space: clipped.color_space,
+        bits: clipped.bits,
+        exif_orientation: clipped.exif_orientation,
+        lossless: true,
+        warning: &clipped.warning,
+    };
+    finish_projection(
+        command,
+        picture_path,
+        (&written, outcome, &warning),
+        &projected,
+        &clipped.excess,
+    )
+}
+
+/// Writes a projection's file and report, and says on standard error its warnings and
+/// how much of each component lay outside its intervals. The picture's warning comes
+/// after the file's own, and before the writing's.
+fn finish_projection(
+    command: &Command,
+    picture_path: &Path,
+    (written, mut outcome, warning): (&Written, Outcome, &str),
+    projected: &Projected<'_>,
+    excess: &[Vec<f64>],
+) -> Result<(), (u8, String)> {
     if !warning.is_empty() {
-        // After the file's own, and before the writing's.
-        let at = usize::from(!projection.decoded.warning.is_empty());
+        let at = usize::from(!projected.warning.is_empty());
         outcome
             .warnings
             .insert(at, format!("{}: {warning}", picture_path.display()));
@@ -1623,18 +1758,14 @@ fn run_projection(command: &Command, picture_path: &Path, data: &[u8]) -> Result
             eprintln!("unround: {}: {warning}", command.output.display());
         }
     }
-    let summaries: Vec<Summary> = projection
-        .excess
-        .iter()
-        .map(|excess| picture::summary(excess))
-        .collect();
+    let summaries: Vec<Summary> = excess.iter().map(|values| picture::summary(values)).collect();
     if let Some(path) = &command.report {
-        let report = report_projection(command, picture_path, &projection.decoded, &summaries, &outcome);
+        let report = report_projection(command, picture_path, projected, &summaries, &outcome);
         write_output(path, report.as_bytes(), true).map_err(|error| (3, format!("{}: {error}", path.display())))?;
     }
     if command.verbosity != Verbosity::Quiet && command.output != Path::new("-") {
-        for (name, summary) in component_names(projection.decoded.color_space).iter().zip(&summaries) {
-            eprintln!("{}", excess_line(&command.output, name, summary));
+        for (name, summary) in component_names(projected.color_space).iter().zip(&summaries) {
+            eprintln!("{}", excess_line(&command.output, name, summary, projected.lossless));
         }
     }
     Ok(())
