@@ -193,6 +193,8 @@ impl Values {
     /// The values of a frame's records, with the channel weights `gammas`, on one thread.
     #[must_use]
     pub fn new(frame: &Frame, layout: &Layout, gammas: &[f64]) -> Self {
+        // The same for every component: their samples have the same bits.
+        let (dc_shift, centre) = (frame.channels()[0].problem().dc_shift(), frame.free_centre());
         let components: Vec<Component> = frame
             .channels()
             .iter()
@@ -205,7 +207,7 @@ impl Values {
                     *frequency = Frequency {
                         step: problem.steps()[index],
                         shrunk: problem.shrunk()[index],
-                        shift: if index == 0 { problem.dc_shift() } else { 0.0 },
+                        shift: if index == 0 { dc_shift } else { 0.0 },
                         weight: problem.weights()[index],
                         flat_weight: problem.flat_weights()[index],
                         charge: costs.map_or(0.0, |costs| costs[index]),
@@ -217,7 +219,7 @@ impl Values {
                     slack: problem.slack(),
                     charged: problem.cost().is_some(),
                     free: frame.free(channel),
-                    centre: frame.free_centre(),
+                    centre,
                 }
             })
             .collect();

@@ -48,6 +48,7 @@ pub struct Component {
 impl Component {
     /// The component of a channel with the factors of its proximal map.
     fn new(part: &Part, problem: &crate::model::Problem, step: &Step) -> Self {
+        let dc_shift = problem.dc_shift();
         let constants = |(scaled, inverse, shrink): (&[f64; 64], &[f64; 64], &[f64; 64])| {
             let mut frequencies = [[Frequency::default(); BLOCK]; BLOCK];
             for (index, frequency) in frequencies.iter_mut().flatten().enumerate() {
@@ -57,7 +58,7 @@ impl Component {
                     scaled: scaled[index],
                     inverse: inverse[index],
                     shrink: shrink[index],
-                    shift: if index == 0 { problem.dc_shift() } else { 0.0 },
+                    shift: if index == 0 { dc_shift } else { 0.0 },
                 };
             }
             frequencies
@@ -1871,12 +1872,13 @@ pub fn start(frame: &Frame, layout: &Layout, given: Option<&[Vec<f64>]>) -> Resu
             None => vec![0.0; part.rows * block_row],
         };
         let (steps, shrunk, slack) = (problem.steps(), problem.shrunk(), problem.slack());
+        let dc_shift = problem.dc_shift();
         for by in 0..part.rows {
             for v in 0..BLOCK {
                 for (set, &count) in part.valid.iter().enumerate() {
                     for u in 0..BLOCK {
                         let frequency = BLOCK * v + u;
-                        let shift = if frequency == 0 { problem.dc_shift() } else { 0.0 };
+                        let shift = if frequency == 0 { dc_shift } else { 0.0 };
                         let step = steps[frequency];
                         let start = by * block_row + (v * part.planes + BLOCK * set + u) * across;
                         let (values, own) = (&mut coefficients[start..start + count], &levels[start..start + count]);

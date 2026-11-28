@@ -326,19 +326,27 @@ impl Tables {
     fn new(top: u32, point: u32, slack: f64) -> Self {
         let unit = f64::from(1u32 << point);
         let last = f64::from(top);
-        let (mut low, mut high, mut centre) = (Vec::new(), Vec::new(), Vec::new());
-        for level in 0..=top {
+        let middle = (unit - 1.0) / 2.0;
+        let count = top + 1;
+        let size = usize::try_from(count).unwrap_or(0);
+        let (mut low, mut high, mut centre) = (vec![0.0; size], vec![0.0; size], vec![0.0; size]);
+        for (level, ((low, high), centre)) in (0..count).zip(low.iter_mut().zip(&mut high).zip(&mut centre)) {
             let own = f64::from(level);
-            // Exact: integers below 2^17, and halves of them.
+            // Exact: integers below 2^17, and halves of them; the upper end is positive,
+            // and the greatest double below it is its bits less one.
             let (lower, upper) = (own - 0.5, (own + unit) - 0.5);
-            let (below, above) = if slack == 0.0 {
-                (lower, if upper > last { last } else { upper.next_down() })
+            let open = if upper > last {
+                last
             } else {
-                (lower - slack, upper + slack)
+                f64::from_bits(upper.to_bits() - 1)
             };
-            low.push(at_least(below, 0.0));
-            high.push(at_most(above, last));
-            centre.push(own + (unit - 1.0) / 2.0);
+            *low = at_least(lower - slack, 0.0);
+            *high = if slack == 0.0 {
+                open
+            } else {
+                at_most(upper + slack, last)
+            };
+            *centre = own + middle;
         }
         Self { low, high, centre }
     }

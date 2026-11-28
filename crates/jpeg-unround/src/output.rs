@@ -16,6 +16,7 @@
 
 use crate::blue_noise::RANKS;
 use crate::error::Error;
+use crate::kernels::{at_least, at_most};
 use crate::png::{ErrorKind, Png, Samples};
 
 /// The bytes of a file, and the first warning of its writing, or an empty string.
@@ -152,20 +153,21 @@ fn ratio(top: u32, bits: u32) -> (f64, f64) {
     clippy::float_cmp,
     reason = "the product is compared with doubles exactly, as docs/MATH.md, 10, says"
 )]
+#[expect(
+    clippy::needless_bitwise_bool,
+    reason = "selections, not branches: vector code compares and blends, where lazy operators branch"
+)]
 fn exact_level(sample: f64, (numerator, denominator): (f64, f64), place: f64, top: f64) -> f64 {
     let product = sample * numerator;
     let error = sample.mul_add(numerator, -product);
-    let below = |bound: f64| product < bound || (product == bound && error < 0.0);
+    // 1 where the exact product lies below a double, 0 otherwise.
+    let below = |bound: f64| f64::from(u8::from((product < bound) | ((product == bound) & (error < 0.0))));
     let guess = (product / denominator).floor();
-    let whole = if below(guess * denominator) {
-        guess - 1.0
-    } else if below((guess + 1.0) * denominator) {
-        guess
-    } else {
-        guess + 1.0
-    };
-    let up = if below((whole + place) * denominator) { 0.0 } else { 1.0 };
-    (whole + up).clamp(0.0, top)
+    // One less where the product lies below guess times the denominator, one more where
+    // it reaches guess + 1 times it; never both.
+    let whole = (guess - below(guess * denominator)) + (1.0 - below((guess + 1.0) * denominator));
+    let up = 1.0 - below((whole + place) * denominator);
+    at_most(at_least(whole + up, 0.0), top)
 }
 
 /// The levels of a picture of rows of `width` pixels of `channels` interleaved

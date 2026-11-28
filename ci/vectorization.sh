@@ -49,12 +49,33 @@ for build in "${builds[@]}"; do
     arguments=(--release --locked -p jpeg-unround --target "$triple" --target-dir "$target"
         --config "target.$triple.rustflags=$flags")
     listing=(-- --emit asm -C debuginfo=1 -C llvm-args=-enable-epilogue-vectorization=false)
+    output="$target/$triple/release"
+    # The crate is built again, so that its listings are this build's, and only listings
+    # newer than the stamp are taken: an older one left by an earlier build is not.
+    cargo clean --release -p jpeg-unround --target "$triple" --target-dir "$target"
+    stamp="$target/vectorization.stamp"
+    mkdir -p "$target"
+    : >"$stamp"
     cargo rustc "${arguments[@]}" --lib "${listing[@]}"
     cargo rustc "${arguments[@]}" --example vectorization "${listing[@]}"
-    output="$target/$triple/release"
-    # The newest listing of each: the names have a hash on some systems.
-    library=$(ls -t "$output"/deps/jpeg_unround-*.s | head -n 1)
-    kernels=$(ls -t "$output"/examples/vectorization*.s | head -n 1)
+    # The newest listing of each that this build wrote: the names have a hash on some
+    # systems, and cargo writes them into deps/ and examples/, or from 1.100 on into
+    # build/jpeg-unround/<hash>/out/.
+    newest() {
+        local found="" file
+        while IFS= read -r -d '' file; do
+            if [ -z "$found" ] || [ "$file" -nt "$found" ]; then
+                found=$file
+            fi
+        done < <(find "$output" -name "$1" -newer "$stamp" -print0)
+        if [ -z "$found" ]; then
+            echo "error: no listing $1 of this build under $output" >&2
+            exit 1
+        fi
+        printf '%s\n' "$found"
+    }
+    library=$(newest 'jpeg_unround-*.s')
+    kernels=$(newest 'vectorization*.s')
     "$python" "$root/ci/vectorization.py" kernels "$kernels" --width "$width" "${neon[@]}"
     "$python" "$root/ci/vectorization.py" library "$library" --width "$width" "${neon[@]}" \
         --allowed "$root/ci/vectorization-allowed.toml"
