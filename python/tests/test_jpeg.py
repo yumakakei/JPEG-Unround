@@ -268,6 +268,10 @@ def test_four_components_are_read_as_cmyk() -> None:
     image = jpeg.read(buffer.getvalue())
     assert image.color_space is jpeg.ColorSpace.CMYK
     assert len(image.components) == 4
-    with pytest.raises(native.UnroundError) as refused:
-        native.decode(buffer.getvalue())
-    assert refused.value.status is native.Status.UNSUPPORTED
+    # Reconstructed as its inks, of four channels; Pillow's file has Adobe's segment, and so holds the
+    # complements of its inks.
+    assert image.adobe_transform is not None
+    decoded = native.decode(buffer.getvalue())
+    assert decoded.color_space is jpeg.ColorSpace.CMYK
+    assert decoded.picture.shape == (16, 16, 4)
+    np.testing.assert_allclose(decoded.picture, 255.0 - np.moveaxis(decoded.planes, 0, -1), rtol=0, atol=0)

@@ -88,7 +88,7 @@ class _Image(ctypes.Structure):
         ("max_v_samp_factor", ctypes.c_int32),
         ("exif_orientation", ctypes.c_int32),
         ("warnings", ctypes.c_int32),
-        ("reserved", ctypes.c_int32),
+        ("adobe_transform", ctypes.c_int32),
         ("components", ctypes.POINTER(_Component)),
         ("icc_profile", ctypes.POINTER(ctypes.c_uint8)),
         ("icc_profile_size", ctypes.c_uint64),
@@ -197,6 +197,9 @@ class Image:
     max_v_samp_factor: int
     exif_orientation: int
     """1 to 8 from the EXIF APP1 marker, or 0 when there is none."""
+    adobe_transform: int | None
+    """The transform flag of the first Adobe APP14 segment, 0 to 2, or None where there is none: a file
+    of four components with one holds the complements of its inks."""
     warnings: int
     """The places where the data is damaged and was read as far as it goes."""
     warning: str
@@ -340,6 +343,7 @@ def read(
             max_h_samp_factor=int(raw.max_h_samp_factor),
             max_v_samp_factor=int(raw.max_v_samp_factor),
             exif_orientation=int(raw.exif_orientation),
+            adobe_transform=None if int(raw.adobe_transform) < 0 else int(raw.adobe_transform),
             warnings=int(raw.warnings),
             warning=text,
             components=components,

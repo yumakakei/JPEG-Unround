@@ -184,6 +184,7 @@ pub struct Image {
     components: Vec<Component>,
     icc_profile: Option<Vec<u8>>,
     exif_orientation: u8,
+    adobe_transform: Option<u8>,
     warnings: u32,
     warning: String,
 }
@@ -283,6 +284,15 @@ impl Image {
     #[must_use]
     pub fn exif_orientation(&self) -> u8 {
         self.exif_orientation
+    }
+
+    /// The transform flag of the first APP14 `Adobe` segment, where the file has one:
+    /// 0 for none (RGB or CMYK), 1 for YCbCr, 2 for YCCK. A file of four components
+    /// with this segment holds the complements of its inks, as Adobe's applications
+    /// write them.
+    #[must_use]
+    pub fn adobe_transform(&self) -> Option<u8> {
+        self.adobe_transform
     }
 
     /// The warnings of the read: places where the data is damaged and was read as

@@ -139,7 +139,7 @@ fn awkward(count: usize) -> Vec<f64> {
 fn the_samples_are_written_bit_for_bit() {
     for (height, width, channels) in [(1, 1, 1), (7, 13, 1), (21, 30, 1), (5, 6, 3), (4, 3, 2), (6, 5, 4)] {
         let picture = awkward(height * width * channels);
-        let written = tiff::float64(&picture, height, width, channels, false, None).expect("a file");
+        let written = tiff::float64(&picture, height, width, channels, tiff::Photometric::Plain, None).expect("a file");
         assert_eq!(written.warning, "");
         let file = Read::new(written.bytes);
         assert!(!file.entries.contains_key(&34675), "no profile");
@@ -169,7 +169,11 @@ fn the_samples_are_written_bit_for_bit() {
 #[test]
 fn ycbcr_is_declared_as_it_is() {
     let picture = awkward(4 * 5 * 3);
-    let file = Read::new(tiff::float64(&picture, 4, 5, 3, true, None).expect("a file").bytes);
+    let file = Read::new(
+        tiff::float64(&picture, 4, 5, 3, tiff::Photometric::YCbCr { bits: 8 }, None)
+            .expect("a file")
+            .bytes,
+    );
     assert_eq!(file.numbers(262), [6]);
     assert_eq!(file.numbers(530), [1, 1]);
     assert_eq!(file.numbers(531), [1]);
@@ -177,14 +181,23 @@ fn ycbcr_is_declared_as_it_is() {
     assert_eq!(file.rationals(532), [0, 1, 255, 1, 128, 1, 255, 1, 128, 1, 255, 1]);
     let bits: Vec<u64> = picture.iter().map(|value| value.to_bits()).collect();
     assert_eq!(file.samples(), bits);
-    let error = tiff::float64(&picture[..20], 4, 5, 1, true, None).expect_err("refused");
+    let error =
+        tiff::float64(&picture[..20], 4, 5, 1, tiff::Photometric::YCbCr { bits: 8 }, None).expect_err("refused");
     assert!(error.to_string().contains("three samples"), "{error}");
 }
 
 #[test]
 fn other_shapes_are_refused() {
     for (samples, height, width, channels) in [(20, 2, 2, 5), (0, 0, 3, 1), (5, 2, 2, 1)] {
-        let error = tiff::float64(&vec![0.0; samples], height, width, channels, false, None).expect_err("refused");
+        let error = tiff::float64(
+            &vec![0.0; samples],
+            height,
+            width,
+            channels,
+            tiff::Photometric::Plain,
+            None,
+        )
+        .expect_err("refused");
         assert!(error.to_string().contains("height x width"), "{error}");
     }
 }
@@ -202,7 +215,19 @@ fn the_icc_profile_is_embedded_where_it_goes() {
     ] {
         let picture = awkward(3 * 7 * channels);
         let profile = metadata::profile(size, *space, 7);
-        let written = tiff::float64(&picture, 3, 7, channels, ycbcr, Some(&profile)).expect("a file");
+        let written = tiff::float64(
+            &picture,
+            3,
+            7,
+            channels,
+            if ycbcr {
+                tiff::Photometric::YCbCr { bits: 8 }
+            } else {
+                tiff::Photometric::Plain
+            },
+            Some(&profile),
+        )
+        .expect("a file");
         assert_eq!(written.warning, "");
         let file = Read::new(written.bytes);
         assert_eq!(file.entries[&34675].1, u32::try_from(size).expect("fits"));
@@ -230,7 +255,7 @@ fn the_icc_profile_is_embedded_where_it_goes() {
         let picture = awkward(2 * 2 * channels);
         let reason =
             jpeg_unround::png::check_icc(profile, u32::try_from(channels).expect("fits")).expect_err("refused");
-        let written = tiff::float64(&picture, 2, 2, channels, false, Some(profile)).expect("a file");
+        let written = tiff::float64(&picture, 2, 2, channels, tiff::Photometric::Plain, Some(profile)).expect("a file");
         assert_eq!(written.warning, format!("the ICC profile is not written: {reason}"));
         let file = Read::new(written.bytes);
         assert!(!file.entries.contains_key(&34675), "no profile");

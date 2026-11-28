@@ -51,7 +51,7 @@ fn rgba() -> (Vec<f64>, Vec<u8>, usize, usize) {
         }
     }
     // The nearest levels, halves away from 0, as the library rounds 8-bit output.
-    let levels = output::eight_bits(&drawn, height, width, 4, output::Dither::None).expect("finite values");
+    let levels = output::eight_bits(&drawn, height, width, 4, 8, output::Dither::None).expect("finite values");
     let png = Png {
         width: u32::try_from(width).expect("small"),
         height: u32::try_from(height).expect("small"),
@@ -109,15 +109,16 @@ fn a_png_file_is_reconstructed_within_its_intervals() {
     };
     for settings in [Settings::default(), tv] {
         let reconstructed = rounded::reconstruct(&file, &settings, None).expect("reconstructed");
-        let back =
-            output::eight_bits(&reconstructed.picture, height, width, 4, output::Dither::None).expect("finite values");
+        let back = output::eight_bits(&reconstructed.picture, height, width, 4, 8, output::Dither::None)
+            .expect("finite values");
         assert!(back.iter().map(|&level| u16::from(level)).eq(levels.iter().copied()));
     }
 }
 
 #[test]
 fn a_file_of_sixteen_bits_gives_back_its_levels() {
-    // A smooth grey picture rounded to 16 bits, where a level is 1/257 wide.
+    // A smooth grey picture of 8-bit units rounded to 16 bits, where a level is 1/257 of
+    // a unit wide.
     let (height, width) = (18, 24);
     let drawn: Vec<f64> = (0..height * width)
         .map(|k| {
@@ -128,7 +129,7 @@ fn a_file_of_sixteen_bits_gives_back_its_levels() {
             40.0 + 3.1 * j + 1.7 * i + 0.05 * i * j
         })
         .collect();
-    let levels = output::sixteen_bits(&drawn, height, width, 1, output::Dither::None).expect("finite values");
+    let levels = output::sixteen_bits(&drawn, height, width, 1, 8, output::Dither::None).expect("finite values");
     let png = Png {
         width: u32::try_from(width).expect("small"),
         height: u32::try_from(height).expect("small"),
@@ -145,7 +146,8 @@ fn a_file_of_sixteen_bits_gives_back_its_levels() {
     for settings in [Settings::default(), tv] {
         let reconstructed = rounded::reconstruct(&file, &settings, None).expect("reconstructed");
         assert_eq!(reconstructed.bits, 16);
-        let back = output::sixteen_bits(&reconstructed.picture, height, width, 1, output::Dither::None)
+        // The picture is in the file's own units, 0 to 65535.
+        let back = output::sixteen_bits(&reconstructed.picture, height, width, 1, 16, output::Dither::None)
             .expect("finite values");
         assert_eq!(back, levels);
     }

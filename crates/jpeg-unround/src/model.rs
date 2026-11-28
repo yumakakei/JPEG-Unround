@@ -15,9 +15,11 @@
 //! which are computed coefficient by coefficient.
 //!
 //! Coefficients are those of the canvas of samples that are not level-shifted:
-//! JPEG's level shift, `D(x - 128)`, moves only the DC coefficient of a block, by
-//! `8 x 128 = 1024` exactly, and that is added to the DC intervals and centres, so
-//! that nothing is added to or taken from the samples (docs/MATH.md, 1.1).
+//! JPEG's level shift, `D(x - 2^(b-1))` for samples of `b` bits, moves only the DC
+//! coefficient of a block, by `8 x 2^(b-1)` exactly (1024 of 8 bits), and that is
+//! added to the DC intervals and centres, so that nothing is added to or taken from
+//! the samples (docs/MATH.md, 1.1). The canvas is in the samples' own units, 0 to
+//! `2^b - 1`, and the defaults, stated for 8 bits, are scaled by [`units_of_bits`].
 
 use crate::dct::{BLOCK, BLOCK_SIZE};
 use crate::error::Error;
@@ -25,9 +27,40 @@ use crate::exact::Sum;
 use crate::kernels;
 use crate::laplace;
 
-/// What the level shift of 128 adds to the DC coefficient of a block: 128 times 8,
-/// exactly.
-pub const LEVEL_SHIFT_DC: f64 = 1024.0;
+/// The bits of the samples that the defaults are stated for (docs/MATH.md,
+/// Arithmetic).
+pub const DEFAULT_BITS: u32 = 8;
+
+/// What the level shift of `2^(b-1)` adds to the DC coefficient of a block of
+/// samples of `bits` bits, 1 to 16: `8 x 2^(b-1)`, exactly, 1024 of 8 bits and 16384
+/// of 12 (docs/MATH.md, 1.1).
+#[must_use]
+pub fn level_shift_dc(bits: u32) -> f64 {
+    f64::from(8u32 << (bits.clamp(1, 16) - 1))
+}
+
+/// `psi` of docs/MATH.md, Arithmetic: the units of samples of `bits` bits, 1 to 16,
+/// over those of 8 bits, `(2^b - 1) / 255`, exactly 1 of 8 bits and 257 of 16. The
+/// defaults of the model and of the solvers, stated for 8 bits, are scaled by it as
+/// their units say.
+#[must_use]
+pub fn units_of_bits(bits: u32) -> f64 {
+    f64::from((1u32 << bits.clamp(1, 16)) - 1) / 255.0
+}
+
+/// The top of the samples of `bits` bits, 1 to 16: `2^b - 1`, exactly.
+#[must_use]
+pub fn top_of_bits(bits: u32) -> f64 {
+    f64::from((1u32 << bits.clamp(1, 16)) - 1)
+}
+
+/// The middle of the samples of `bits` bits, 1 to 16, `2^(b-1)`, exactly: JPEG's level
+/// shift, the centre of the chroma, and where the free samples beyond the blocks are
+/// started and bounded (docs/MATH.md, 1.1, 6.6 and 8).
+#[must_use]
+pub fn middle_of_bits(bits: u32) -> f64 {
+    f64::from(1u32 << (bits.clamp(1, 16) - 1))
+}
 
 /// The centres of the data term.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -217,6 +250,7 @@ pub struct Problem {
     flat_weights: [f64; BLOCK_SIZE],
     flat: Vec<bool>,
     cost: Option<Cost>,
+    bits: u32,
 }
 
 /// What a step of `tau` does to each frequency in the proximal map, in a block that
@@ -247,22 +281,31 @@ impl Step {
     }
 }
 
-/// `mu` of the data term: `data.mu`, or where it is `None`, `mu_scale` times the
-/// mean step to the power `mu_power` (docs/MATH.md, 4.1).
+/// `mu` of the data term of a component of `bits` bits: `data.mu`, or where it is
+/// `None`, `mu_scale` times the mean step to the power `mu_power`, times `psi` to the
+/// power `power - 1 - mu_power` (docs/MATH.md, 4.1): the rule of 8-bit samples, in
+/// the units of the file's own.
 ///
 /// The mean of the 64 steps is exact: their sum is an integer below 2^22, and
-/// dividing it by 64 is exact. The power 1 rounds nothing more; another rounds as
-/// the platform's `pow` does.
+/// dividing it by 64 is exact. The power 1 rounds nothing more, and the factor of
+/// `psi` is exactly 1 of 8 bits and where its power is 0; another power rounds as the
+/// platform's `pow` does.
 #[must_use]
-pub fn rule_mu(data: &DataTerm, table: &[u16; BLOCK_SIZE]) -> f64 {
+#[expect(clippy::float_cmp, reason = "the powers 1 and 0 are taken exactly as they are given")]
+pub fn rule_mu(data: &DataTerm, table: &[u16; BLOCK_SIZE], bits: u32) -> f64 {
     if let Some(mu) = data.mu {
         return mu;
     }
     let sum: u32 = table.iter().map(|&step| u32::from(step)).sum();
     let mean = f64::from(sum) / 64.0;
-    #[expect(clippy::float_cmp, reason = "the power 1 is taken exactly as it is given")]
     let plain = data.mu_power == 1.0;
-    data.mu_scale * if plain { mean } else { mean.powf(data.mu_power) }
+    let rule = data.mu_scale * if plain { mean } else { mean.powf(data.mu_power) };
+    let exponent = data.power - 1.0 - data.mu_power;
+    if bits == DEFAULT_BITS || exponent == 0.0 {
+        rule
+    } else {
+        rule * units_of_bits(bits).powf(exponent)
+    }
 }
 
 /// Whether each block is flat (docs/MATH.md, 4.1): at most `flat_levels` of its AC
@@ -324,27 +367,28 @@ fn weights_of(mu: f64, steps: &[f64; BLOCK_SIZE], power: f64) -> [f64; BLOCK_SIZ
 impl Problem {
     /// The problem of a component with these quantized levels and quantization table.
     ///
-    /// `levels` are `rows x columns` blocks of 64, and `table` the steps. `data` are
-    /// the options of `G`. `scale` is the Laplace scale of each frequency for the
+    /// `levels` are `rows x columns` blocks of 64, `table` the steps, and `bits` those
+    /// of the samples, 8 or 12. `data` are the options of `G`. `scale` is the Laplace scale of each frequency for the
     /// MMSE centres, which [`laplace::scales`] estimates unless it is given. The ends
     /// are `((q - 1/2) - slack) Q` and `((q + 1/2) + slack) Q`, in that order, and
-    /// those of DC and its centre have [`LEVEL_SHIFT_DC`] added; without slack every
+    /// those of DC and its centre have [`level_shift_dc`] added; without slack every
     /// one of them is exact, and so is every middle.
     ///
     /// # Errors
     ///
     /// [`Error::Options`] for options out of their ranges, levels that are not
-    /// `rows x columns` blocks, or a step below 1.
+    /// `rows x columns` blocks, a step below 1, or samples of other than 8 or 12 bits.
     pub fn new(
         levels: &[i16],
         rows: usize,
         columns: usize,
         table: &[u16; BLOCK_SIZE],
+        bits: u32,
         data: &DataTerm,
         scale: Option<&[f64; BLOCK_SIZE]>,
     ) -> Result<Self, Error> {
-        check(levels, rows, columns, table, data, scale)?;
-        let mu = rule_mu(data, table);
+        check(levels, rows, columns, table, bits, data, scale)?;
+        let mu = rule_mu(data, table, bits);
         let mut steps = [0.0; BLOCK_SIZE];
         for (step, &entry) in steps.iter_mut().zip(table) {
             *step = f64::from(entry);
@@ -373,7 +417,7 @@ impl Problem {
             Centres::Midpoint => [0.0; BLOCK_SIZE],
         };
         let mut shifts = [0.0; BLOCK_SIZE];
-        shifts[0] = LEVEL_SHIFT_DC;
+        shifts[0] = level_shift_dc(bits);
         // A value of each coefficient from its level and its frequency's constants, block
         // by block.
         let each = |value: &dyn Fn(f64, usize) -> f64| -> Vec<f64> {
@@ -409,6 +453,7 @@ impl Problem {
             flat_weights,
             flat,
             cost: None,
+            bits,
         };
         if slack > 0.0 && data.slack_cost > 0.0 {
             let inner_lower = ends(-0.5, 0.0);
@@ -430,6 +475,19 @@ impl Problem {
     #[must_use]
     pub fn rows(&self) -> usize {
         self.rows
+    }
+
+    /// The bits of the samples, 8 or 12.
+    #[must_use]
+    pub fn bits(&self) -> u32 {
+        self.bits
+    }
+
+    /// What the level shift adds to the DC coefficient of a block: [`level_shift_dc`]
+    /// of the samples' bits.
+    #[must_use]
+    pub fn dc_shift(&self) -> f64 {
+        level_shift_dc(self.bits)
     }
 
     /// The quantized levels, 64 to a block in natural order.
@@ -805,10 +863,14 @@ fn check(
     rows: usize,
     columns: usize,
     table: &[u16; BLOCK_SIZE],
+    bits: u32,
     data: &DataTerm,
     scale: Option<&[f64; BLOCK_SIZE]>,
 ) -> Result<(), Error> {
     let refuse = |message: String| Err(Error::Options(message));
+    if bits != 8 && bits != 12 {
+        return refuse(format!("the samples of a DCT file have 8 or 12 bits, not {bits}"));
+    }
     if !(finite_at_least_zero(data.mu_scale) && finite_at_least_zero(data.mu_chroma) && data.mu_power.is_finite()) {
         return refuse(format!(
             "the scale of mu and its factor in the chroma are at least 0 and finite, and its power finite, not {}, {} \
@@ -816,7 +878,7 @@ fn check(
             data.mu_scale, data.mu_chroma, data.mu_power
         ));
     }
-    let mu = rule_mu(data, table);
+    let mu = rule_mu(data, table, bits);
     if !(finite_at_least_zero(mu) && finite_at_least_zero(data.slack) && finite_at_least_zero(data.dc_weight)) {
         return refuse(format!(
             "mu, slack and the weight of DC are at least 0 and finite, not {mu}, {} and {}",
@@ -878,7 +940,7 @@ mod tests {
             dc_weight: 0.0,
             ..DataTerm::default()
         };
-        let problem = Problem::new(&levels, 1, 1, &[10; BLOCK_SIZE], &data, None).expect("a problem");
+        let problem = Problem::new(&levels, 1, 1, &[10; BLOCK_SIZE], 8, &data, None).expect("a problem");
         // Every one of these is exact in binary floating point. The DC interval carries the
         // level shift, 8 x 128.
         assert_eq!(problem.lower()[0], 22.5 + 1024.0);
@@ -914,7 +976,7 @@ mod tests {
                 flat_dc: bound,
                 ..DataTerm::default()
             };
-            let problem = Problem::new(&levels, 2, 3, &[10; BLOCK_SIZE], &data, None).expect("a problem");
+            let problem = Problem::new(&levels, 2, 3, &[10; BLOCK_SIZE], 8, &data, None).expect("a problem");
             assert_eq!(problem.flat(), flat, "{bound:?}");
         }
     }
@@ -928,7 +990,7 @@ mod tests {
                 flat_levels,
                 ..DataTerm::default()
             };
-            let Err(Error::Options(message)) = Problem::new(&levels, 1, 1, &[10; BLOCK_SIZE], &data, None) else {
+            let Err(Error::Options(message)) = Problem::new(&levels, 1, 1, &[10; BLOCK_SIZE], 8, &data, None) else {
                 panic!("{flat_weight} and {flat_levels} are refused");
             };
             assert!(message.contains("flat blocks"), "{message}");
@@ -957,7 +1019,7 @@ mod tests {
                 flat_dc: None,
                 ..DataTerm::default()
             };
-            let problem = Problem::new(&levels, 2, 2, &[10; BLOCK_SIZE], &data, None).expect("a problem");
+            let problem = Problem::new(&levels, 2, 2, &[10; BLOCK_SIZE], 8, &data, None).expect("a problem");
             assert_eq!(problem.flat(), flat, "{most}");
             // A flat block's weights are a quarter of the others', exactly; DC's among them.
             for (k, (&flat_weight, &weight)) in problem.flat_weights().iter().zip(problem.weights()).enumerate() {
@@ -973,7 +1035,7 @@ mod tests {
             flat_weight: 1.0,
             ..DataTerm::default()
         };
-        let problem = Problem::new(&levels, 2, 2, &[10; BLOCK_SIZE], &plain, None).expect("a problem");
+        let problem = Problem::new(&levels, 2, 2, &[10; BLOCK_SIZE], 8, &plain, None).expect("a problem");
         assert_eq!(problem.flat_weights(), problem.weights());
     }
 
@@ -988,7 +1050,7 @@ mod tests {
             mu: Some(1.0),
             ..DataTerm::default()
         };
-        let problem = Problem::new(&levels, 1, 5, &[255; BLOCK_SIZE], &data, None).expect("a problem");
+        let problem = Problem::new(&levels, 1, 5, &[255; BLOCK_SIZE], 8, &data, None).expect("a problem");
         for (index, &level) in levels.iter().enumerate() {
             let doubled = (2 * i64::from(level) - 1) * 255 + if index % BLOCK_SIZE == 0 { 2048 } else { 0 };
             let exact = f64::from(i32::try_from(doubled).expect("fits")) / 2.0;
@@ -1067,7 +1129,7 @@ mod tests {
             ),
         ];
         for (data, fragment) in cases {
-            let error = Problem::new(&levels, 1, 1, &[1; BLOCK_SIZE], &data, None).expect_err("refused");
+            let error = Problem::new(&levels, 1, 1, &[1; BLOCK_SIZE], 8, &data, None).expect_err("refused");
             assert!(error.to_string().contains(fragment), "{error}");
         }
         let midpoint = DataTerm {
@@ -1075,13 +1137,13 @@ mod tests {
             ..DataTerm::default()
         };
         let error =
-            Problem::new(&levels, 1, 1, &[1; BLOCK_SIZE], &midpoint, Some(&[1.0; BLOCK_SIZE])).expect_err("refused");
+            Problem::new(&levels, 1, 1, &[1; BLOCK_SIZE], 8, &midpoint, Some(&[1.0; BLOCK_SIZE])).expect_err("refused");
         assert!(error.to_string().contains("Laplace scale"), "{error}");
-        let error = Problem::new(&levels, 1, 2, &[1; BLOCK_SIZE], &DataTerm::default(), None).expect_err("refused");
+        let error = Problem::new(&levels, 1, 2, &[1; BLOCK_SIZE], 8, &DataTerm::default(), None).expect_err("refused");
         assert!(error.to_string().contains("blocks"), "{error}");
         let mut table = [1; BLOCK_SIZE];
         table[5] = 0;
-        let error = Problem::new(&levels, 1, 1, &table, &DataTerm::default(), None).expect_err("refused");
+        let error = Problem::new(&levels, 1, 1, &table, 8, &DataTerm::default(), None).expect_err("refused");
         assert!(error.to_string().contains("at least 1"), "{error}");
     }
 
@@ -1095,7 +1157,7 @@ mod tests {
             centres: Centres::Midpoint,
             ..DataTerm::default()
         };
-        let problem = Problem::new(&levels, 1, 1, &table, &data, None).expect("a problem");
+        let problem = Problem::new(&levels, 1, 1, &table, 8, &data, None).expect("a problem");
         // mu / Q^2 rounds once, and doubling it is exact; the middles q Q are exact, and
         // DC's has the level shift.
         assert_eq!(problem.weights()[0], 2.0 * (0.5 / 100.0));
@@ -1109,7 +1171,7 @@ mod tests {
                 power,
                 ..DataTerm::default()
             };
-            let problem = Problem::new(&levels, 1, 1, &table, &data, None).expect("a problem");
+            let problem = Problem::new(&levels, 1, 1, &table, 8, &data, None).expect("a problem");
             assert_eq!(problem.weights()[17], expected);
         }
         // The MMSE centre of a level that is not 0 lies nearer 0 than the middle.
@@ -1119,7 +1181,7 @@ mod tests {
             centres: Centres::Mmse,
             ..DataTerm::default()
         };
-        let mmse = Problem::new(&levels, 1, 1, &table, &data, None).expect("a problem");
+        let mmse = Problem::new(&levels, 1, 1, &table, 8, &data, None).expect("a problem");
         assert!(-20.0 < mmse.centres()[17] && mmse.centres()[17] < -15.0);
         assert_eq!(mmse.weights()[0], 0.0);
     }
@@ -1134,18 +1196,18 @@ mod tests {
             mu_power,
             ..DataTerm::default()
         };
-        assert_eq!(rule_mu(&rule(None, 1.0), &table), 5.0 * 11.0);
-        assert_eq!(rule_mu(&rule(None, 2.0), &table), 5.0 * 121.0);
-        assert_eq!(rule_mu(&rule(Some(2.5), 1.0), &table), 2.5);
+        assert_eq!(rule_mu(&rule(None, 1.0), &table, 8), 5.0 * 11.0);
+        assert_eq!(rule_mu(&rule(None, 2.0), &table, 8), 5.0 * 121.0);
+        assert_eq!(rule_mu(&rule(Some(2.5), 1.0), &table, 8), 2.5);
         // The chroma's scale is the scale times its factor, rounded once, and a mu given
         // is the chroma's too.
         let chroma = |mu: Option<f64>| DataTerm {
             mu_chroma: 0.3,
             ..rule(mu, 1.0)
         };
-        assert_eq!(rule_mu(&chroma(None).of_chroma(), &table), (5.0 * 0.3) * 11.0);
-        assert_eq!(rule_mu(&chroma(None), &table), 5.0 * 11.0);
-        assert_eq!(rule_mu(&chroma(Some(2.5)).of_chroma(), &table), 2.5);
+        assert_eq!(rule_mu(&chroma(None).of_chroma(), &table, 8), (5.0 * 0.3) * 11.0);
+        assert_eq!(rule_mu(&chroma(None), &table, 8), 5.0 * 11.0);
+        assert_eq!(rule_mu(&chroma(Some(2.5)).of_chroma(), &table, 8), 2.5);
     }
 
     #[test]
@@ -1171,7 +1233,7 @@ mod tests {
                 slack_cost,
                 ..DataTerm::default()
             };
-            let problem = Problem::new(&levels, 1, 1, &table, &data, None).expect("a problem");
+            let problem = Problem::new(&levels, 1, 1, &table, 8, &data, None).expect("a problem");
             assert!(problem.cost().is_none());
         }
         let data = DataTerm {
@@ -1179,7 +1241,7 @@ mod tests {
             slack_cost: 2.0,
             ..DataTerm::default()
         };
-        let problem = Problem::new(&levels, 1, 1, &table, &data, None).expect("a problem");
+        let problem = Problem::new(&levels, 1, 1, &table, 8, &data, None).expect("a problem");
         let cost = problem.cost().expect("a cost");
         // The file's own intervals, exactly, and the cost per unit of a coefficient, 2 / Q.
         assert_eq!(cost.inner_lower()[0], 25.0 + 1024.0);

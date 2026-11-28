@@ -41,7 +41,7 @@
 extern "C" {
 #endif
 
-#define UNROUND_ABI_VERSION 6
+#define UNROUND_ABI_VERSION 7
 
 // What a function of the interface reports.
 typedef enum unround_status : int32_t {
@@ -111,12 +111,17 @@ typedef struct unround_component {
 } unround_component;
 
 // Components given as arrays: the picture's size, its color space
-// (unround_jpeg_color_space: grey, YCbCr or RGB), and count components.
+// (unround_jpeg_color_space: grey, YCbCr, RGB, CMYK or YCCK), count components, the
+// bits of their samples (8 or 12), and the transform flag of the file's Adobe segment
+// (0 to 2, or -1 where it has none: a file of four components with one holds the
+// complements of its inks).
 typedef struct unround_input {
   uint32_t height;
   uint32_t width;
   int32_t color_space;
   uint32_t count;
+  uint32_t bits;
+  int32_t adobe_transform;
   const unround_component* components;
 } unround_input;
 
@@ -125,13 +130,15 @@ typedef struct unround_result unround_result;
 // The format of a result's file (unround_result_format).
 typedef enum unround_format : int32_t {
   UNROUND_FORMAT_JPEG = 1,  // a JPEG file, or components given as arrays
-  UNROUND_FORMAT_PNG = 2,   // a PNG file, reconstructed within the intervals of its rounded samples
+  UNROUND_FORMAT_PNG = 2,       // a PNG file, reconstructed within the intervals of its rounded samples
+  UNROUND_FORMAT_LOSSLESS = 3,  // a lossless JPEG file, reconstructed likewise
 } unround_format;
 
 // Reconstructs a file of size bytes at data into *result, which unround_result_free
 // frees: a PNG file, known by its signature, within the intervals of its rounded
 // samples, by TV or TGV with --mu and --slack alone of the data term (docs/CLI.md),
-// its colours together and its alpha alone; any other file as a JPEG file. observer,
+// its colours together and its alpha alone; a lossless JPEG file likewise, its
+// components together; any other file as a JPEG file of the DCT. observer,
 // where it is not null, is called with user and each record after the first -- of a
 // PNG file with alpha, the colours' and then the alpha's.
 unround_status unround_decode(const uint8_t* data, size_t size, const unround_settings* settings,
@@ -154,9 +161,10 @@ unround_status unround_project(const uint8_t* data, size_t size, const unround_s
 
 void unround_result_free(unround_result* result);
 
-// The picture: height x width x channels binary64 samples, interleaved,
-// greyscale or RGB, and of a PNG file with alpha the alpha last. The sizes are
-// written where the pointers are not null.
+// The picture: height x width x channels binary64 samples, interleaved, in the units
+// of the file's samples, 0 to 2^bits - 1 (unround_result_bits): greyscale, RGB, or of
+// a file in CMYK or YCCK its inks, C, M, Y and K; of a PNG file with alpha the alpha
+// last. The sizes are written where the pointers are not null.
 const double* unround_result_picture(const unround_result* result, uint64_t* height, uint64_t* width,
                                      uint64_t* channels);
 
@@ -216,8 +224,9 @@ const double* unround_result_alpha_record_values(const unround_result* result, i
 const uint8_t* unround_result_icc_profile(const unround_result* result, uint64_t* size);
 int32_t unround_result_exif_orientation(const unround_result* result);
 
-// The file's format (unround_format), and the bits of its samples: a PNG file's 1
-// to 16, a JPEG file's 8. 0 for a null result.
+// The file's format (unround_format), and the bits of its samples, whose units the
+// picture is in: a PNG file's 1 to 16, a JPEG file's 8 or 12 of the DCT and 2 to 16
+// lossless. 0 for a null result.
 int32_t unround_result_format(const unround_result* result);
 int32_t unround_result_bits(const unround_result* result);
 
@@ -235,16 +244,24 @@ const double* unround_result_excess(const unround_result* result, uint64_t compo
 // ---------------------------------------------------------------------------
 // Output and conversion
 
+// What the samples of a TIFF's pixel are (unround_tiff).
+typedef enum unround_photometric : int32_t {
+  UNROUND_PHOTOMETRIC_PLAIN = 0,  // grey or RGB, and with 2 or 4 samples the alpha last
+  UNROUND_PHOTOMETRIC_YCBCR = 1,  // JFIF's Y, Cb and Cr of samples of bits bits
+  UNROUND_PHOTOMETRIC_INKS = 2,   // the inks C, M, Y and K
+} unround_photometric;
+
 // The bytes of a TIFF of binary64 samples, height x width x channels (1 to 4
-// interleaved: grey or RGB, and with 2 or 4 the alpha last, which the file declares),
-// exactly as they are; with ycbcr nonzero, JFIF's Y, Cb and Cr,
-// which the file declares. The ICC profile of icc_size bytes at icc (none where
-// icc is null) is embedded where it goes with the picture (unround_check_icc);
-// where it does not, it is left out, and on success the message says why (it
-// holds that warning, or an empty string). unround_bytes_free frees the bytes.
-unround_status unround_tiff(const double* samples, uint64_t height, uint64_t width, uint64_t channels, int32_t ycbcr,
-                            const uint8_t* icc, uint64_t icc_size, uint8_t** bytes, uint64_t* size, char* message,
-                            size_t message_size);
+// interleaved), exactly as they are, of what photometric says, which the file
+// declares: of UNROUND_PHOTOMETRIC_YCBCR with the full range of bits bits, which it
+// takes for nothing else. The ICC profile of icc_size bytes at icc (none where icc is
+// null) is embedded where it goes with the picture (unround_check_icc; of inks a
+// profile of CMYK); where it does not, it is left out, and on success the message
+// says why (it holds that warning, or an empty string). unround_bytes_free frees the
+// bytes.
+unround_status unround_tiff(const double* samples, uint64_t height, uint64_t width, uint64_t channels,
+                            int32_t photometric, int32_t bits, const uint8_t* icc, uint64_t icc_size, uint8_t** bytes,
+                            uint64_t* size, char* message, size_t message_size);
 
 // How the samples of PNG and PNM are made (docs/MATH.md, 10): each rounded to the
 // nearest level, halves away from 0; or by the ordered dither of the blue-noise
@@ -257,17 +274,19 @@ typedef enum unround_dither : int32_t {
 } unround_dither;
 
 // The bytes of a PNG file of height x width x channels samples (1 to 4: grey or RGB,
-// and with 2 or 4 the alpha last), of 8 bits, or with sixteen nonzero 16 bits, made as
-// dither says (docs/CLI.md), compressed at zlib's level compression, 0 to 9, or -1
-// for zlib's default; with the ICC profile as unround_tiff takes it.
-unround_status unround_png(const double* samples, uint64_t height, uint64_t width, uint64_t channels, int32_t sixteen,
-                           int32_t dither, int32_t compression, const uint8_t* icc, uint64_t icc_size, uint8_t** bytes,
-                           uint64_t* size, char* message, size_t message_size);
+// and with 2 or 4 the alpha last) in the units of samples of bits bits, 0 to
+// 2^bits - 1, written in 8 bits, or with sixteen nonzero in 16, made as dither says
+// (docs/CLI.md), compressed at zlib's level compression, 0 to 9, or -1 for zlib's
+// default; with the ICC profile as unround_tiff takes it.
+unround_status unround_png(const double* samples, uint64_t height, uint64_t width, uint64_t channels, int32_t bits,
+                           int32_t sixteen, int32_t dither, int32_t compression, const uint8_t* icc, uint64_t icc_size,
+                           uint8_t** bytes, uint64_t* size, char* message, size_t message_size);
 
-// The bytes of a PNM file of 8 bits, or with sixteen nonzero 16 bits, made as
-// dither says (docs/CLI.md).
-unround_status unround_pnm(const double* samples, uint64_t height, uint64_t width, uint64_t channels, int32_t sixteen,
-                           int32_t dither, uint8_t** bytes, uint64_t* size, char* message, size_t message_size);
+// The bytes of a PNM file of samples of bits bits, written in 8 bits, or with sixteen
+// nonzero in 16, made as dither says (docs/CLI.md).
+unround_status unround_pnm(const double* samples, uint64_t height, uint64_t width, uint64_t channels, int32_t bits,
+                           int32_t sixteen, int32_t dither, uint8_t** bytes, uint64_t* size, char* message,
+                           size_t message_size);
 
 void unround_bytes_free(uint8_t* bytes, uint64_t size);
 
@@ -280,9 +299,9 @@ unround_status unround_orient(const double* samples, uint64_t height, uint64_t w
                               char* message, size_t message_size);
 
 // JFIF's RGB, height x width x 3 interleaved, of Y, Cb and Cr planes one after
-// another; and back.
-unround_status unround_to_rgb(const double* planes, uint64_t height, uint64_t width, double* picture);
-unround_status unround_to_ycbcr(const double* picture, uint64_t height, uint64_t width, double* planes);
+// another, of samples of bits bits, the chroma centred on 2^(bits - 1); and back.
+unround_status unround_to_rgb(const double* planes, uint64_t height, uint64_t width, int32_t bits, double* picture);
+unround_status unround_to_ycbcr(const double* picture, uint64_t height, uint64_t width, int32_t bits, double* planes);
 
 // The command line on count arguments, without the program's name: its exit
 // status (docs/CLI.md).
@@ -367,7 +386,7 @@ typedef struct unround_jpeg_image {
   int32_t max_v_samp_factor;
   int32_t exif_orientation;  // 1 to 8, or 0
   int32_t warnings;
-  int32_t reserved;
+  int32_t adobe_transform;             // the first Adobe segment's transform flag, 0 to 2, or -1
   unround_jpeg_component* components;  // num_components of them
   uint8_t* icc_profile;                // null where there is none
   uint64_t icc_profile_size;
@@ -399,9 +418,10 @@ static_assert(sizeof(unround_component) == 152, "the layout of unround_component
 static_assert(offsetof(unround_component, rows) == 8, "the layout of unround_component");
 static_assert(offsetof(unround_component, h_samp_factor) == 16, "the layout of unround_component");
 static_assert(offsetof(unround_component, quant_table) == 24, "the layout of unround_component");
-static_assert(sizeof(unround_input) == 24, "the layout of unround_input");
+static_assert(sizeof(unround_input) == 32, "the layout of unround_input");
 static_assert(offsetof(unround_input, color_space) == 8, "the layout of unround_input");
-static_assert(offsetof(unround_input, components) == 16, "the layout of unround_input");
+static_assert(offsetof(unround_input, bits) == 16, "the layout of unround_input");
+static_assert(offsetof(unround_input, components) == 24, "the layout of unround_input");
 static_assert(sizeof(unround_jpeg_options) == 16, "the layout of unround_jpeg_options");
 static_assert(sizeof(unround_jpeg_component) == 200, "the layout of unround_jpeg_component");
 static_assert(offsetof(unround_jpeg_component, coefficients) == 160, "the layout of unround_jpeg_component");

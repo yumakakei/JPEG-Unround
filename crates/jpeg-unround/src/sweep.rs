@@ -23,12 +23,12 @@ use std::sync::{Mutex, MutexGuard};
 
 use crate::dct::BLOCK;
 use crate::error::Error;
-use crate::frames::{FREE_CENTRE, Frame};
+use crate::frames::Frame;
 use crate::kernels::{
     self, Frequency, Scales, advance_row, ascend_p_row, ascend_r_row, ascend_row, descend_row, dual_p_row, dual_r_row,
     extrapolate_relax_row, forward_across, forward_down, settle_row, settle_tensor_row,
 };
-use crate::model::{LEVEL_SHIFT_DC, Step};
+use crate::model::Step;
 use crate::planar::{Layout, Part};
 
 /// What the proximal map of one component takes: its layout and levels, the
@@ -57,7 +57,7 @@ impl Component {
                     scaled: scaled[index],
                     inverse: inverse[index],
                     shrink: shrink[index],
-                    shift: if index == 0 { LEVEL_SHIFT_DC } else { 0.0 },
+                    shift: if index == 0 { problem.dc_shift() } else { 0.0 },
                 };
             }
             frequencies
@@ -1833,7 +1833,7 @@ fn ring_row(ring: &[Vec<f64>; 2], channel: usize, rows: usize, width: usize, row
 
 /// The starting point in the planes: each component's coefficients, the data term's
 /// centres or those given (in natural order), clipped to their intervals; and the
-/// canvas, their inverse DCT repeated over the cells, and [`FREE_CENTRE`] beyond the
+/// canvas, their inverse DCT repeated over the cells, and [`Frame::free_centre`] beyond the
 /// blocks (`frames::start` in the natural layout).
 ///
 /// # Errors
@@ -1850,7 +1850,7 @@ pub fn start(frame: &Frame, layout: &Layout, given: Option<&[Vec<f64>]>) -> Resu
         )));
     }
     let (width, across) = (layout.width, layout.across);
-    let mut canvas = vec![FREE_CENTRE; layout.plane() * layout.parts.len()];
+    let mut canvas = vec![frame.free_centre(); layout.plane() * layout.parts.len()];
     let mut chosen = Vec::with_capacity(layout.parts.len());
     for (index, (channel, part)) in frame.channels().iter().zip(&layout.parts).enumerate() {
         let problem = channel.problem();
@@ -1876,7 +1876,7 @@ pub fn start(frame: &Frame, layout: &Layout, given: Option<&[Vec<f64>]>) -> Resu
                 for (set, &count) in part.valid.iter().enumerate() {
                     for u in 0..BLOCK {
                         let frequency = BLOCK * v + u;
-                        let shift = if frequency == 0 { LEVEL_SHIFT_DC } else { 0.0 };
+                        let shift = if frequency == 0 { problem.dc_shift() } else { 0.0 };
                         let step = steps[frequency];
                         let start = by * block_row + (v * part.planes + BLOCK * set + u) * across;
                         let (values, own) = (&mut coefficients[start..start + count], &levels[start..start + count]);

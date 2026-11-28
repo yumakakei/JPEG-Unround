@@ -195,7 +195,7 @@ pub fn problem(rows: usize, columns: usize, seed: u64, scale: f64, data: &DataTe
     let canvas = picture(rows, columns, seed);
     let table = scaled(&ANNEX_K, scale);
     let levels = levels(&canvas, rows, columns, &table);
-    let problem = Problem::new(&levels, rows / BLOCK, columns / BLOCK, &table, data, None).expect("a problem");
+    let problem = Problem::new(&levels, rows / BLOCK, columns / BLOCK, &table, 8, data, None).expect("a problem");
     (problem, canvas)
 }
 
@@ -216,7 +216,7 @@ pub fn colour_levels(rows: usize, columns: usize, seed: u64, ratio: (usize, usiz
     let (down, across) = ratio;
     let height = BLOCK * down * rows.div_ceil(BLOCK * down);
     let width = BLOCK * across * columns.div_ceil(BLOCK * across);
-    let planes = colour::to_ycbcr(&colour_picture(rows, columns, seed), rows, columns).expect("a picture");
+    let planes = colour::to_ycbcr(&colour_picture(rows, columns, seed), rows, columns, 8).expect("a picture");
     let mut canvas = vec![0.0; 3 * height * width];
     for channel in 0..3 {
         for i in 0..height {
@@ -268,7 +268,7 @@ pub fn colour_frame(
         .into_iter()
         .zip([(1, 1), ratio, ratio])
         .map(|((levels, table, blocks), cells)| {
-            let problem = Problem::new(&levels, blocks.0, blocks.1, &table, data, None).expect("a problem");
+            let problem = Problem::new(&levels, blocks.0, blocks.1, &table, 8, data, None).expect("a problem");
             Channel::new(problem, cells)
         })
         .collect();

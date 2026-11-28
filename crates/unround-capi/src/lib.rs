@@ -40,7 +40,7 @@ use unround_jpeg::ColorSpace;
 pub mod jpeg;
 
 /// The version of this interface: `UNROUND_ABI_VERSION` of the header it matches.
-pub const ABI_VERSION: i32 = 6;
+pub const ABI_VERSION: i32 = 7;
 
 /// Success.
 pub const OK: i32 = 0;
@@ -269,10 +269,28 @@ fn narrow(value: u64) -> Result<usize, (i32, String)> {
     usize::try_from(value).map_err(|_| refuse("a size that does not fit"))
 }
 
+/// A TIFF's samples of grey or RGB, with alpha last of two or four (`unround_tiff`).
+pub const PHOTOMETRIC_PLAIN: i32 = 0;
+/// A TIFF's samples of JFIF's Y, Cb and Cr.
+pub const PHOTOMETRIC_YCBCR: i32 = 1;
+/// A TIFF's samples of the inks C, M, Y and K.
+pub const PHOTOMETRIC_INKS: i32 = 2;
+
+/// The bits of samples given, whose units they are in: 1 to 16.
+fn bits_of(bits: i32) -> Result<u32, (i32, String)> {
+    u32::try_from(bits)
+        .ok()
+        .filter(|bits| (1..=16).contains(bits))
+        .ok_or_else(|| (ERROR_OPTIONS, format!("samples of 1 to 16 bits, not {bits}")))
+}
+
 /// A result of a JPEG file, or of components given as arrays (`unround_result_format`).
 pub const FORMAT_JPEG: i32 = 1;
 /// A result of a PNG file, reconstructed within the intervals of its rounded samples.
 pub const FORMAT_PNG: i32 = 2;
+/// A result of a lossless JPEG file, reconstructed within the intervals of its
+/// rounded samples.
+pub const FORMAT_LOSSLESS: i32 = 3;
 
 /// A reconstruction: what the solver made, and what the caller reads of it.
 #[derive(Debug)]
@@ -285,12 +303,13 @@ pub struct UnroundResult {
     excess: Vec<Vec<f64>>,
 }
 
-/// A JPEG file's reconstruction, or a PNG file's.
+/// A JPEG file's reconstruction, or a picture of rounded samples': a PNG file's, or a
+/// lossless JPEG file's.
 #[derive(Debug)]
 enum Made {
-    /// A JPEG file's, or its components'.
+    /// A JPEG file's of the DCT, or its components'.
     Jpeg(Box<Decoded>),
-    /// A PNG file's.
+    /// A PNG file's, or a lossless JPEG file's.
     Png(Box<Rounded>),
 }
 
@@ -373,13 +392,7 @@ impl UnroundResult {
     fn color_space(&self) -> i32 {
         match &self.made {
             Made::Jpeg(decoded) => jpeg::color_code(decoded.color_space),
-            Made::Png(rounded) => {
-                if rounded.reconstructed.channels <= 2 {
-                    jpeg::COLOR_GRAYSCALE
-                } else {
-                    jpeg::COLOR_RGB
-                }
-            }
+            Made::Png(rounded) => jpeg::color_code(rounded.reconstructed.color_space),
         }
     }
 
@@ -448,22 +461,25 @@ impl UnroundResult {
     fn exif_orientation(&self) -> i32 {
         match &self.made {
             Made::Jpeg(decoded) => decoded.exif_orientation,
-            Made::Png(_) => 0,
+            Made::Png(rounded) => rounded.reconstructed.exif_orientation,
         }
     }
 
     fn format(&self) -> i32 {
         match &self.made {
             Made::Jpeg(_) => FORMAT_JPEG,
-            Made::Png(_) => FORMAT_PNG,
+            Made::Png(rounded) => match rounded.reconstructed.origin {
+                rounded::Origin::Png => FORMAT_PNG,
+                rounded::Origin::Lossless => FORMAT_LOSSLESS,
+            },
         }
     }
 
-    /// The bits of a sample of the file: a PNG file's 1 to 16, a JPEG file's 8, the
-    /// only ones reconstructed.
+    /// The bits of a sample of the file, whose units the picture is in: a PNG file's 1
+    /// to 16, a JPEG file's 8 or 12 of the DCT and 2 to 16 lossless.
     fn bits(&self) -> i32 {
         match &self.made {
-            Made::Jpeg(_) => 8,
+            Made::Jpeg(decoded) => i32::try_from(decoded.bits).unwrap_or(0),
             Made::Png(rounded) => i32::try_from(rounded.reconstructed.bits).unwrap_or(0),
         }
     }
@@ -556,10 +572,24 @@ pub unsafe extern "C" fn unround_decode(
                 unsafe { observed(observer, user, |watch| rounded::reconstruct(bytes, settings, watch)) }?;
             UnroundResult::png(reconstructed)
         } else {
-            let input = Input::read(bytes, &settings.read).map_err(|error| (status_of(&error), error.to_string()))?;
-            // SAFETY: as above.
-            let decoded = unsafe { observed(observer, user, |watch| decode::solve(&input, settings, watch)) }?;
-            UnroundResult::jpeg(decoded)
+            let image = unround_jpeg::Image::read(bytes, &settings.read).map_err(|error| {
+                let error = Error::Read(error);
+                (status_of(&error), error.to_string())
+            })?;
+            if image.lossless() {
+                // SAFETY: as above.
+                let reconstructed = unsafe {
+                    observed(observer, user, |watch| {
+                        rounded::reconstruct_lossless(&image, settings, watch)
+                    })
+                }?;
+                UnroundResult::png(reconstructed)
+            } else {
+                let input = Input::of_image(&image).map_err(|error| (status_of(&error), error.to_string()))?;
+                // SAFETY: as above.
+                let decoded = unsafe { observed(observer, user, |watch| decode::solve(&input, settings, watch)) }?;
+                UnroundResult::jpeg(decoded)
+            }
         };
         // SAFETY: the caller promised result valid for a write.
         unsafe { deliver(made, result) };
@@ -602,11 +632,16 @@ pub struct UnroundInput {
     pub color_space: i32,
     /// The number of components.
     pub count: u32,
+    /// The bits of the samples, 8 or 12.
+    pub bits: u32,
+    /// The transform flag of the file's Adobe segment, 0 to 2, or -1 where it has
+    /// none: a file of four components with one holds the complements of its inks.
+    pub adobe_transform: i32,
     /// The components.
     pub components: *const UnroundComponent,
 }
 
-const _: () = assert!(size_of::<UnroundInput>() == 24);
+const _: () = assert!(size_of::<UnroundInput>() == 32);
 
 fn usize_of(value: u32) -> usize {
     // Lossless on the 64-bit systems JPEG-Unround supports.
@@ -623,7 +658,18 @@ unsafe fn input_of(given: &UnroundInput) -> Result<Input, (i32, String)> {
         jpeg::COLOR_GRAYSCALE => ColorSpace::Grayscale,
         jpeg::COLOR_YCBCR => ColorSpace::YCbCr,
         jpeg::COLOR_RGB => ColorSpace::Rgb,
-        other => return Err(refuse(&format!("a color space of 1, 2 or 3, not {other}"))),
+        jpeg::COLOR_CMYK => ColorSpace::Cmyk,
+        jpeg::COLOR_YCCK => ColorSpace::Ycck,
+        other => return Err(refuse(&format!("a color space of 1 to 5, not {other}"))),
+    };
+    let adobe_transform = match given.adobe_transform {
+        -1 => None,
+        flag @ 0..=2 => Some(u8::try_from(flag).unwrap_or(0)),
+        other => {
+            return Err(refuse(&format!(
+                "Adobe's transform flag is 0 to 2, or -1 for none, not {other}"
+            )));
+        }
     };
     if given.components.is_null() || given.count == 0 {
         return Err(refuse("components are given"));
@@ -655,7 +701,9 @@ unsafe fn input_of(given: &UnroundInput) -> Result<Input, (i32, String)> {
     Ok(Input {
         height: usize_of(given.height),
         width: usize_of(given.width),
+        bits: given.bits,
         color_space,
+        adobe_transform,
         components: copied,
         icc_profile: None,
         exif_orientation: 0,
@@ -1340,7 +1388,8 @@ pub unsafe extern "C" fn unround_tiff(
     height: u64,
     width: u64,
     channels: u64,
-    ycbcr: i32,
+    photometric: i32,
+    bits: i32,
     icc: *const u8,
     icc_size: u64,
     bytes: *mut *mut u8,
@@ -1356,12 +1405,23 @@ pub unsafe extern "C" fn unround_tiff(
         let values = unsafe { picture(samples, height, width, channels) }?;
         // SAFETY: the caller promised the profile.
         let icc_profile = unsafe { profile(icc, icc_size) }?;
+        let kind = match photometric {
+            PHOTOMETRIC_PLAIN => tiff::Photometric::Plain,
+            PHOTOMETRIC_YCBCR => tiff::Photometric::YCbCr { bits: bits_of(bits)? },
+            PHOTOMETRIC_INKS => tiff::Photometric::Inks,
+            other => {
+                return Err((
+                    ERROR_OPTIONS,
+                    format!("a photometric interpretation of 0 to 2, not {other}"),
+                ));
+            }
+        };
         let written = tiff::float64(
             values,
             narrow(height)?,
             narrow(width)?,
             narrow(channels)?,
-            ycbcr != 0,
+            kind,
             icc_profile,
         )
         .map_err(|error| (status_of(&error), error.to_string()))?;
@@ -1406,6 +1466,7 @@ pub unsafe extern "C" fn unround_png(
     height: u64,
     width: u64,
     channels: u64,
+    bits: i32,
     sixteen: i32,
     dither: i32,
     compression: i32,
@@ -1442,6 +1503,7 @@ pub unsafe extern "C" fn unround_png(
             narrow(height)?,
             narrow(width)?,
             narrow(channels)?,
+            bits_of(bits)?,
             depth,
             level,
             icc_profile,
@@ -1466,6 +1528,7 @@ pub unsafe extern "C" fn unround_pnm(
     height: u64,
     width: u64,
     channels: u64,
+    bits: i32,
     sixteen: i32,
     dither: i32,
     bytes: *mut *mut u8,
@@ -1483,8 +1546,15 @@ pub unsafe extern "C" fn unround_pnm(
         };
         // SAFETY: the caller promised the samples.
         let values = unsafe { picture(samples, height, width, channels) }?;
-        let made = output::pnm(values, narrow(height)?, narrow(width)?, narrow(channels)?, depth)
-            .map_err(|error| (status_of(&error), error.to_string()))?;
+        let made = output::pnm(
+            values,
+            narrow(height)?,
+            narrow(width)?,
+            narrow(channels)?,
+            bits_of(bits)?,
+            depth,
+        )
+        .map_err(|error| (status_of(&error), error.to_string()))?;
         // SAFETY: the caller promised bytes and size valid for writes.
         unsafe { hand_over(made, bytes, size) };
         Ok(())
@@ -1569,14 +1639,20 @@ pub unsafe extern "C" fn unround_orient(
 /// `planes` is valid for reads, and `picture` for writes, of `3 x height x width`
 /// doubles.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn unround_to_rgb(planes: *const f64, height: u64, width: u64, picture_out: *mut f64) -> i32 {
+pub unsafe extern "C" fn unround_to_rgb(
+    planes: *const f64,
+    height: u64,
+    width: u64,
+    bits: i32,
+    picture_out: *mut f64,
+) -> i32 {
     guarded(ptr::null_mut(), 0, || {
         // SAFETY: the caller promised the planes.
         let values = unsafe { picture(planes, height, width, 3) }?;
         if picture_out.is_null() {
             return Err(refuse("the picture is a null pointer"));
         }
-        let converted = colour::to_rgb(values, narrow(height)?, narrow(width)?)
+        let converted = colour::to_rgb(values, narrow(height)?, narrow(width)?, bits_of(bits)?)
             .map_err(|error| (status_of(&error), error.to_string()))?;
         // SAFETY: the caller promised as many writable doubles at picture_out.
         let target = unsafe { slice::from_raw_parts_mut(picture_out, converted.len()) };
@@ -1593,14 +1669,20 @@ pub unsafe extern "C" fn unround_to_rgb(planes: *const f64, height: u64, width: 
 /// `picture` is valid for reads, and `planes` for writes, of `3 x height x width`
 /// doubles.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn unround_to_ycbcr(picture_in: *const f64, height: u64, width: u64, planes: *mut f64) -> i32 {
+pub unsafe extern "C" fn unround_to_ycbcr(
+    picture_in: *const f64,
+    height: u64,
+    width: u64,
+    bits: i32,
+    planes: *mut f64,
+) -> i32 {
     guarded(ptr::null_mut(), 0, || {
         // SAFETY: the caller promised the picture.
         let values = unsafe { picture(picture_in, height, width, 3) }?;
         if planes.is_null() {
             return Err(refuse("the planes are a null pointer"));
         }
-        let converted = colour::to_ycbcr(values, narrow(height)?, narrow(width)?)
+        let converted = colour::to_ycbcr(values, narrow(height)?, narrow(width)?, bits_of(bits)?)
             .map_err(|error| (status_of(&error), error.to_string()))?;
         // SAFETY: the caller promised as many writable doubles at planes.
         let target = unsafe { slice::from_raw_parts_mut(planes, converted.len()) };

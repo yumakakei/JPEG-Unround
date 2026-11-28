@@ -19,12 +19,12 @@ use std::ops::Range;
 
 use crate::dct::{BLOCK, multiply_add};
 use crate::exact::{Sum, added, lanes, nearest_from_usize};
-use crate::frames::{FREE_CENTRE, Frame};
+use crate::frames::Frame;
 use crate::kernels::{
     self, at_least, backward_across, backward_down, beyond, centre, conjugate_term, forward_across, forward_down,
     interval_end, most, squared_term,
 };
-use crate::model::{LEVEL_SHIFT_DC, Tgv, Tv};
+use crate::model::{Tgv, Tv};
 use crate::operators::{tensor_square, vector_square};
 use crate::planar::{Layout, Part};
 use crate::sweep::{TgvOutputs, TvOutputs};
@@ -62,6 +62,7 @@ struct Component {
     slack: f64,
     charged: bool,
     free: bool,
+    centre: f64,
 }
 
 impl Component {
@@ -204,7 +205,7 @@ impl Values {
                     *frequency = Frequency {
                         step: problem.steps()[index],
                         shrunk: problem.shrunk()[index],
-                        shift: if index == 0 { LEVEL_SHIFT_DC } else { 0.0 },
+                        shift: if index == 0 { problem.dc_shift() } else { 0.0 },
                         weight: problem.weights()[index],
                         flat_weight: problem.flat_weights()[index],
                         charge: costs.map_or(0.0, |costs| costs[index]),
@@ -216,6 +217,7 @@ impl Values {
                     slack: problem.slack(),
                     charged: problem.cost().is_some(),
                     free: frame.free(channel),
+                    centre: frame.free_centre(),
                 }
             })
             .collect();
@@ -717,7 +719,7 @@ fn conjugate_value(components: &[Component], runs: &[&[Terms3]], radius: f64) ->
         }
         value += terms_sum.total();
         if component.free {
-            value += FREE_CENTRE * beyond_sum.total() + radius * magnitude.total();
+            value += component.centre * beyond_sum.total() + radius * magnitude.total();
         }
     }
     value

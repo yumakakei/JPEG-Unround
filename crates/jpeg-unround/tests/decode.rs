@@ -198,7 +198,7 @@ fn colour_files_keep_their_intervals() {
             assert_eq!(decoded.planes.len(), 3 * 20 * 30);
             keeps_the_intervals(&decoded);
             // The picture is JFIF's RGB of the planes, to the last bit.
-            let rgb = colour::to_rgb(&decoded.planes, 20, 30).expect("the planes");
+            let rgb = colour::to_rgb(&decoded.planes, 20, 30, 8).expect("the planes");
             assert_eq!(decoded.picture, rgb);
             let ratios: Vec<(usize, usize)> = decoded.frame.channels().iter().map(frames::Channel::ratio).collect();
             assert_eq!(ratios, [(1, 1), ratio, ratio]);

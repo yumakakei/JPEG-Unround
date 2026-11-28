@@ -98,7 +98,7 @@ fn the_canvas_repeats_the_picture_s_last_column_and_row() {
         .map(|k| f64::from(u32::try_from(k * 37 % 256).expect("small")) + 0.25)
         .collect();
     let canvas = picture::canvas_of(&input, &frame, &rgb, 3).expect("a canvas");
-    let planes = colour::to_ycbcr(&rgb, 20, 30).expect("planes");
+    let planes = colour::to_ycbcr(&rgb, 20, 30, 8).expect("planes");
     for channel in 0..3 {
         for i in 0..32 {
             for j in 0..32 {
@@ -152,7 +152,7 @@ fn the_excess_and_the_projection_are_those_of_the_canvas() {
     assert_eq!(projection.decoded.planes, planes);
     assert_eq!(
         projection.decoded.picture,
-        colour::to_rgb(&planes, 20, 30).expect("RGB")
+        colour::to_rgb(&planes, 20, 30, 8).expect("RGB")
     );
     assert!(projection.decoded.result.is_none());
 }

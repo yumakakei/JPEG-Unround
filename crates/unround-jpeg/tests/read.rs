@@ -387,9 +387,17 @@ fn colour_spaces_follow_the_markers() {
     let process = Process::Sequential { interleaved: true };
     let entropy = Entropy::Huffman { optimized: true };
     let mut spec = file(&mut numbers, (16, 16), three.clone(), 8, process.clone(), entropy);
-    assert_eq!(round_trip(&spec).color_space(), ColorSpace::YCbCr);
+    let image = round_trip(&spec);
+    assert_eq!(
+        (image.color_space(), image.adobe_transform()),
+        (ColorSpace::YCbCr, None)
+    );
     spec.adobe_transform = Some(0);
-    assert_eq!(round_trip(&spec).color_space(), ColorSpace::Rgb);
+    let image = round_trip(&spec);
+    assert_eq!(
+        (image.color_space(), image.adobe_transform()),
+        (ColorSpace::Rgb, Some(0))
+    );
     spec.jfif = true;
     assert_eq!(round_trip(&spec).color_space(), ColorSpace::YCbCr);
     let rgb = b"RGB".iter().map(|&id| component(id, 1, 1, 0)).collect();
@@ -399,7 +407,11 @@ fn colour_spaces_follow_the_markers() {
     let mut spec = file(&mut numbers, (16, 16), four, 8, process.clone(), entropy);
     assert_eq!(round_trip(&spec).color_space(), ColorSpace::Cmyk);
     spec.adobe_transform = Some(2);
-    assert_eq!(round_trip(&spec).color_space(), ColorSpace::Ycck);
+    let image = round_trip(&spec);
+    assert_eq!(
+        (image.color_space(), image.adobe_transform()),
+        (ColorSpace::Ycck, Some(2))
+    );
     let many: Vec<Component> = (1..=6).map(|id| component(id, 1, 1, 0)).collect();
     let spec = file(
         &mut numbers,

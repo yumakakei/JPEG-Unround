@@ -95,7 +95,7 @@ fn the_result_is_the_library_s_to_the_last_bit() {
         ..Settings::default()
     };
     let decoded = decode::decode(&grey_file(), &settings, None).expect("the file decodes");
-    let expected = tiff::float64(&decoded.picture, 20, 30, 1, false, None).expect("a file");
+    let expected = tiff::float64(&decoded.picture, 20, 30, 1, tiff::Photometric::Plain, None).expect("a file");
     assert_eq!(std::fs::read(&output).expect("the result"), expected.bytes);
     let text = std::fs::read_to_string(&report).expect("the report");
     for fragment in [
@@ -190,7 +190,7 @@ fn the_picture_is_turned_upright_with_its_icc_profile() {
     let (upright, height, width) = turned(&decoded.picture, &decoded, 3, 6);
     assert_eq!((back.height, back.width, back.channels, back.bits), (30, 20, 3, 8));
     assert_eq!((height, width), (30, 20));
-    let eight: Vec<u16> = output::eight_bits(&upright, 30, 20, 3, output::Dither::BlueNoise)
+    let eight: Vec<u16> = output::eight_bits(&upright, 30, 20, 3, 8, output::Dither::BlueNoise)
         .expect("finite")
         .into_iter()
         .map(u16::from)
@@ -226,7 +226,7 @@ fn the_picture_is_turned_upright_with_its_icc_profile() {
     assert_eq!((status, errors.as_str()), (0, ""));
     let back = read_png(&std::fs::read(&kept).expect("the result")).expect("a PNG file");
     assert_eq!((back.height, back.width, back.bits), (20, 30, 16));
-    let sixteen = output::sixteen_bits(&decoded.picture, 20, 30, 3, output::Dither::BlueNoise).expect("finite");
+    let sixteen = output::sixteen_bits(&decoded.picture, 20, 30, 3, 8, output::Dither::BlueNoise).expect("finite");
     assert_eq!(back.samples, sixteen);
     assert_eq!(back.icc_profile, None);
 
@@ -234,7 +234,7 @@ fn the_picture_is_turned_upright_with_its_icc_profile() {
     let tif = place.join("out.tif");
     let (status, errors) = unround(&["--method", "mmse", text(&input), text(&tif)]);
     assert_eq!((status, errors.as_str()), (0, ""));
-    let expected = tiff::float64(&upright, 30, 20, 3, false, Some(&profile)).expect("a file");
+    let expected = tiff::float64(&upright, 30, 20, 3, tiff::Photometric::Plain, Some(&profile)).expect("a file");
     assert_eq!(std::fs::read(&tif).expect("the result"), expected.bytes);
     let ycbcr = place.join("ycbcr.tif");
     let (status, errors) = unround(&["--method", "mmse", "--ycbcr", text(&input), text(&ycbcr)]);
@@ -244,7 +244,15 @@ fn the_picture_is_turned_upright_with_its_icc_profile() {
         .map(|index| decoded.planes[(index % 3) * size + index / 3])
         .collect();
     let (planes, height, width) = turned(&interleaved, &decoded, 3, 6);
-    let expected = tiff::float64(&planes, height, width, 3, true, Some(&profile)).expect("a file");
+    let expected = tiff::float64(
+        &planes,
+        height,
+        width,
+        3,
+        tiff::Photometric::YCbCr { bits: 8 },
+        Some(&profile),
+    )
+    .expect("a file");
     assert_eq!(std::fs::read(&ycbcr).expect("the result"), expected.bytes);
 
     // PNM holds no profile, which is said, unless asked for none or for quiet.
@@ -252,7 +260,7 @@ fn the_picture_is_turned_upright_with_its_icc_profile() {
     let (status, errors) = unround(&["--method", "mmse", text(&input), text(&ppm)]);
     assert_eq!(status, 0, "{errors}");
     assert!(errors.contains("PNM holds no ICC profile"), "{errors}");
-    let expected = output::pnm(&upright, 30, 20, 3, output::Depth::default()).expect("a file");
+    let expected = output::pnm(&upright, 30, 20, 3, 8, output::Depth::default()).expect("a file");
     assert_eq!(std::fs::read(&ppm).expect("the result"), expected);
     for quiet in ["--no-icc", "--quiet"] {
         let (status, errors) = unround(&["--method", "mmse", "--overwrite", quiet, text(&input), text(&ppm)]);
@@ -278,7 +286,7 @@ fn every_orientation_is_applied() {
         let decoded = decode::decode(&data, &settings, None).expect("the file decodes");
         assert_eq!(decoded.exif_orientation, i32::from(orientation));
         let (upright, height, width) = turned(&decoded.picture, &decoded, 3, i32::from(orientation));
-        let expected = tiff::float64(&upright, height, width, 3, false, None).expect("a file");
+        let expected = tiff::float64(&upright, height, width, 3, tiff::Photometric::Plain, None).expect("a file");
         assert_eq!(
             std::fs::read(&output).expect("the result"),
             expected.bytes,
@@ -440,7 +448,7 @@ fn elsewhere(place: &Path) -> Elsewhere {
         ..Settings::default()
     };
     let decoded = decode::decode(&data, &mmse, None).expect("the file decodes");
-    let mut levels = output::eight_bits(&decoded.picture, 20, 30, 3, output::Dither::None).expect("finite");
+    let mut levels = output::eight_bits(&decoded.picture, 20, 30, 3, 8, output::Dither::None).expect("finite");
     levels[(5 * 30 + 7) * 3..(5 * 30 + 8) * 3].copy_from_slice(&[255, 0, 255]);
     levels[(14 * 30 + 22) * 3 + 1] = 0;
     let library = Input::read(&data, &unround_jpeg::Options::default()).expect("the file is read");
@@ -492,7 +500,15 @@ fn a_picture_made_elsewhere_is_projected_as_the_library_projects_it() {
     ]);
     assert_eq!(status, 0, "{errors}");
     assert_eq!(errors, excess_lines(&output, &["Y", "Cb", "Cr"], &projection.excess));
-    let expected = tiff::float64(&upright, height, width, 3, false, Some(&made.profile)).expect("a file");
+    let expected = tiff::float64(
+        &upright,
+        height,
+        width,
+        3,
+        tiff::Photometric::Plain,
+        Some(&made.profile),
+    )
+    .expect("a file");
     assert_eq!(std::fs::read(&output).expect("the result"), expected.bytes);
     let report = std::fs::read_to_string(&report).expect("the report");
     for fragment in [
@@ -549,7 +565,7 @@ fn a_picture_made_elsewhere_is_projected_as_the_library_projects_it() {
     ]);
     assert_eq!((status, errors.as_str()), (0, ""));
     let back = read_png(&std::fs::read(&png).expect("the result")).expect("a PNG file");
-    let sixteen = output::sixteen_bits(&upright, height, width, 3, output::Dither::None).expect("finite");
+    let sixteen = output::sixteen_bits(&upright, height, width, 3, 8, output::Dither::None).expect("finite");
     assert_eq!(back.samples, sixteen);
     std::fs::remove_dir_all(&place).expect("the directory is removed");
 }
@@ -577,7 +593,15 @@ fn a_picture_is_taken_as_turned_as_the_result_is() {
     let interleaved: Vec<f64> = (0..3 * size)
         .map(|index| projection.decoded.planes[(index % 3) * size + index / 3])
         .collect();
-    let expected = tiff::float64(&interleaved, 20, 30, 3, true, Some(&made.profile)).expect("a file");
+    let expected = tiff::float64(
+        &interleaved,
+        20,
+        30,
+        3,
+        tiff::Photometric::YCbCr { bits: 8 },
+        Some(&made.profile),
+    )
+    .expect("a file");
     assert_eq!(std::fs::read(&kept).expect("the result"), expected.bytes);
     // The picture as stored is not the upright one, nor that one the stored, which the
     // messages say.
@@ -608,7 +632,7 @@ fn a_picture_is_taken_as_turned_as_the_result_is() {
         .expect("the program runs");
     assert_eq!(run.status.code(), Some(0));
     let (upright, height, width) = turned(&projection.decoded.picture, &projection.decoded, 3, 6);
-    let expected = output::pnm(&upright, height, width, 3, output::Depth::default()).expect("a file");
+    let expected = output::pnm(&upright, height, width, 3, 8, output::Depth::default()).expect("a file");
     assert_eq!(run.stdout, expected);
     // The warning of the profile alone.
     assert_eq!(
@@ -631,7 +655,8 @@ fn a_greyscale_file_s_picture_is_grey_or_rgb_alike() {
         .collect();
     let values: Vec<f64> = levels.iter().map(|&level| f64::from(level) / 257.0).collect();
     let projection = picture::project(&library, &Settings::default(), &values, 1).expect("a projection");
-    let expected = tiff::float64(&projection.decoded.picture, 20, 30, 1, false, None).expect("a file");
+    let expected =
+        tiff::float64(&projection.decoded.picture, 20, 30, 1, tiff::Photometric::Plain, None).expect("a file");
     let rgb: Vec<u16> = levels.iter().flat_map(|&level| [level; 3]).collect();
     for (name, file) in [
         ("grey.png", png_file(Samples::Sixteen(&levels), 20, 30, 1)),
@@ -723,5 +748,140 @@ fn a_greyscale_file_s_picture_is_grey_or_rgb_alike() {
     ]);
     assert_eq!(status, 2, "{errors}");
     assert!(errors.contains("not of a PNG file"), "{errors}");
+    std::fs::remove_dir_all(&place).expect("the directory is removed");
+}
+
+/// A file of the writer of the tests: `components` of one sample each to a cell, of
+/// `bits` bits, by `process`, its levels or samples small and of a fixed pattern.
+fn written(components: usize, bits: u8, process: unround_jpeg::testing::Process, adobe: Option<u8>) -> Vec<u8> {
+    use unround_jpeg::testing::{self, Component, Data, Entropy, File, Process};
+    let lossless = matches!(process, Process::Lossless { .. });
+    let mut file = File {
+        width: 19,
+        height: 13,
+        precision: bits,
+        components: (1..)
+            .take(components)
+            .map(|id| Component {
+                id,
+                h: 1,
+                v: 1,
+                quant_slot: 0,
+            })
+            .collect(),
+        quant_tables: if lossless {
+            [None; 4]
+        } else {
+            [Some([if bits == 8 { 6 } else { 96 }; 64]), None, None, None]
+        },
+        process,
+        entropy: Entropy::Huffman { optimized: true },
+        adobe_transform: adobe,
+        ..File::default()
+    };
+    file.data = if lossless {
+        let top = (1u32 << bits) - 1;
+        Data::Samples(
+            testing::samples(&file)
+                .into_iter()
+                .map(|(wide, high)| {
+                    (0..wide * high)
+                        .map(|index| {
+                            u16::try_from((u32::try_from(index).expect("small") * 37) % top).expect("a sample")
+                        })
+                        .collect()
+                })
+                .collect(),
+        )
+    } else {
+        Data::Coefficients(
+            testing::blocks(&file)
+                .into_iter()
+                .map(|(across, down)| {
+                    (0..across * down * 64)
+                        .map(|index| i16::try_from((index * 7) % 9).expect("small") - 4)
+                        .collect()
+                })
+                .collect(),
+        )
+    };
+    testing::write(&file).expect("a file")
+}
+
+#[test]
+fn a_file_of_inks_is_written_as_tiff_alone() {
+    let place = directory("inks");
+    let input = place.join("in.jpg");
+    let process = unround_jpeg::testing::Process::Sequential { interleaved: true };
+    std::fs::write(&input, written(4, 8, process, Some(0))).expect("the file is written");
+    let output = place.join("out.tif");
+    let (status, errors) = unround(&["--method", "mmse", "--quiet", text(&input), text(&output)]);
+    assert_eq!(status, 0, "{errors}");
+    let settings = Settings {
+        method: Method::Mmse,
+        ..Settings::default()
+    };
+    let decoded = decode::decode(&std::fs::read(&input).expect("the file"), &settings, None).expect("decoded");
+    let expected = tiff::float64(&decoded.picture, 13, 19, 4, tiff::Photometric::Inks, None).expect("a file");
+    assert_eq!(std::fs::read(&output).expect("the result"), expected.bytes);
+    let png = place.join("out.png");
+    let (status, errors) = unround(&["--method", "mmse", text(&input), text(&png)]);
+    assert_eq!(status, 2, "{errors}");
+    assert!(errors.contains("inks"), "{errors}");
+    std::fs::remove_dir_all(&place).expect("the directory is removed");
+}
+
+#[test]
+fn a_lossless_file_and_a_twelve_bit_file_are_written_in_their_own_units() {
+    let place = directory("bits");
+    // A lossless file of 12 bits: its rounded samples, as the library reconstructs them.
+    let input = place.join("lossless.jpg");
+    let process = unround_jpeg::testing::Process::Lossless {
+        predictor: 1,
+        point_transform: 0,
+        interleaved: true,
+    };
+    std::fs::write(&input, written(1, 12, process, None)).expect("the file is written");
+    let (output, report) = (place.join("lossless.tif"), place.join("lossless.json"));
+    let arguments = ["--method", "tv", "--iterations", "20", "--quiet", "--report"];
+    let (status, errors) = unround(&[&arguments[..], &[text(&report), text(&input), text(&output)]].concat());
+    assert_eq!(status, 0, "{errors}");
+    let settings = Settings {
+        method: Method::Tv,
+        pdhg: pdhg::Options {
+            iterations: Some(20),
+            ..pdhg::Options::default()
+        },
+        ..Settings::default()
+    };
+    let image = unround_jpeg::Image::read(&std::fs::read(&input).expect("the file"), &settings.read).expect("read");
+    let made = jpeg_unround::rounded::reconstruct_lossless(&image, &settings, None).expect("made");
+    let expected = tiff::float64(&made.picture, 13, 19, 1, tiff::Photometric::Plain, None).expect("a file");
+    assert_eq!(std::fs::read(&output).expect("the result"), expected.bytes);
+    let said = std::fs::read_to_string(&report).expect("the report");
+    for field in ["\"input_format\": \"jpeg\"", "\"bits\": 12", "\"point_transform\": 0"] {
+        assert!(said.contains(field), "{field} in {said}");
+    }
+    // A DCT file of 12 bits, in 16 bits: 65535 x / 4095, exactly.
+    let input = place.join("twelve.jpg");
+    let process = unround_jpeg::testing::Process::Sequential { interleaved: true };
+    std::fs::write(&input, written(1, 12, process, None)).expect("the file is written");
+    let output = place.join("twelve.png");
+    let arguments = ["--method", "mmse", "--bits", "16", "--dither", "none", "--quiet"];
+    let (status, errors) = unround(&[&arguments[..], &[text(&input), text(&output)]].concat());
+    assert_eq!(status, 0, "{errors}");
+    let settings = Settings {
+        method: Method::Mmse,
+        ..Settings::default()
+    };
+    let decoded = decode::decode(&std::fs::read(&input).expect("the file"), &settings, None).expect("decoded");
+    assert_eq!(decoded.bits, 12);
+    let levels = output::sixteen_bits(&decoded.picture, 13, 19, 1, 12, output::Dither::None).expect("levels");
+    assert_eq!(
+        read_png(&std::fs::read(&output).expect("the result"))
+            .expect("a file")
+            .samples,
+        levels
+    );
     std::fs::remove_dir_all(&place).expect("the directory is removed");
 }

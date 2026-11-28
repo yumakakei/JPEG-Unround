@@ -9,9 +9,10 @@
 //! A picture of a file's size made elsewhere -- by another decoder, say -- measured
 //! against the file's intervals, and projected onto them (docs/MATH.md, 12).
 //!
-//! Its canvas is made as an encoder makes the file's: of a file in YCbCr, the Y, Cb
-//! and Cr of JFIF's conversion of its RGB; of a greyscale or RGB file, its own
-//! channels; each channel extended over the canvas's whole MCUs by repeating its last
+//! Its samples are in the file's units, 0 to `2^b - 1`, and its canvas is made as an
+//! encoder makes the file's: of a file in YCbCr, the Y, Cb and Cr of JFIF's
+//! conversion of its RGB; of a greyscale or RGB file, its own channels; of a file in
+//! CMYK or YCCK, the components that hold its inks; each channel extended over the canvas's whole MCUs by repeating its last
 //! column and then its last row. The picture is taken as the file stores it, before
 //! its EXIF orientation.
 
@@ -59,14 +60,14 @@ pub fn summary(excess: &[f64]) -> Summary {
     }
 }
 
-/// The samples to a pixel of a picture of an input: 1 of a greyscale file, 3 (RGB) of
-/// a file in colour.
+/// The samples to a pixel of a picture of an input: 1 of a greyscale file, 4 (the
+/// inks) of a file in CMYK or YCCK, 3 (RGB) of another file in colour.
 #[must_use]
 pub fn channels_of(input: &Input) -> usize {
-    if input.color_space == ColorSpace::Grayscale {
-        1
-    } else {
-        3
+    match input.color_space {
+        ColorSpace::Grayscale => 1,
+        ColorSpace::Cmyk | ColorSpace::Ycck => 4,
+        _ => 3,
     }
 }
 
@@ -91,7 +92,10 @@ pub fn canvas_of(input: &Input, frame: &Frame, picture: &[f64], channels: usize)
     }
     let size = height * width;
     let planes = if input.color_space == ColorSpace::YCbCr {
-        colour::to_ycbcr(picture, height, width)?
+        colour::to_ycbcr(picture, height, width, input.bits)?
+    } else if matches!(input.color_space, ColorSpace::Cmyk | ColorSpace::Ycck) {
+        let shape = (input.color_space == ColorSpace::Ycck, input.adobe_transform.is_some());
+        colour::from_inks(picture, height, width, input.bits, shape)?
     } else {
         let mut planes = vec![0.0; channels * size];
         for (pixel, samples) in picture.chunks_exact(channels).enumerate() {

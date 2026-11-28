@@ -61,18 +61,19 @@ fn the_samples_are_those_of_eight_and_sixteen_bits() {
     for (height, width, channels) in [(1, 1, 1), (9, 14, 1), (7, 5, 3), (70, 66, 3)] {
         let samples = picture(height * width * channels, 3);
         for dither in [Dither::BlueNoise, Dither::BlueNoiseTogether, Dither::None] {
-            let eight: Vec<u16> = output::eight_bits(&samples, height, width, channels, dither)
+            let eight: Vec<u16> = output::eight_bits(&samples, height, width, channels, 8, dither)
                 .expect("finite samples")
                 .into_iter()
                 .map(u16::from)
                 .collect();
-            let sixteen = output::sixteen_bits(&samples, height, width, channels, dither).expect("finite samples");
+            let sixteen = output::sixteen_bits(&samples, height, width, channels, 8, dither).expect("finite samples");
             for compression in [None, Some(0), Some(9)] {
                 let written = output::png(
                     &samples,
                     height,
                     width,
                     channels,
+                    8,
                     depth(false, dither),
                     compression,
                     None,
@@ -85,6 +86,7 @@ fn the_samples_are_those_of_eight_and_sixteen_bits() {
                     height,
                     width,
                     channels,
+                    8,
                     depth(true, dither),
                     compression,
                     None,
@@ -109,8 +111,8 @@ fn a_dithered_tile_keeps_its_mean() {
     let (height, width) = (64, 64 * eighths.len());
     let value = |tile: usize| 37.0 + f64::from(eighths[tile]) / 8192.0;
     let samples: Vec<f64> = (0..height * width).map(|index| value(index % width / 64)).collect();
-    let dithered = output::eight_bits(&samples, height, width, 1, Dither::BlueNoise).expect("a picture");
-    let rounded = output::eight_bits(&samples, height, width, 1, Dither::None).expect("a picture");
+    let dithered = output::eight_bits(&samples, height, width, 1, 8, Dither::BlueNoise).expect("a picture");
+    let rounded = output::eight_bits(&samples, height, width, 1, 8, Dither::None).expect("a picture");
     for (tile, &numerator) in eighths.iter().enumerate() {
         let levels = (0..height).flat_map(|row| (64 * tile..64 * tile + 64).map(move |column| row * width + column));
         // 37 + f rounds to 38 from f = 1/2 on, halves away from 0.
@@ -140,6 +142,7 @@ fn the_icc_profile_goes_where_it_goes_with_the_picture() {
             4,
             6,
             channels,
+            8,
             depth(true, Dither::BlueNoise),
             None,
             Some(profile),
@@ -152,7 +155,8 @@ fn the_icc_profile_goes_where_it_goes_with_the_picture() {
         let samples = picture(4 * 6 * channels, 5);
         let reason =
             jpeg_unround::png::check_icc(profile, u32::try_from(channels).expect("fits")).expect_err("refused");
-        let written = output::png(&samples, 4, 6, channels, Depth::default(), Some(9), Some(profile)).expect("a file");
+        let written =
+            output::png(&samples, 4, 6, channels, 8, Depth::default(), Some(9), Some(profile)).expect("a file");
         assert_eq!(written.warning, format!("the ICC profile is not written: {reason}"));
         assert_eq!(read_back(&written, 4, 6, channels, 8).1, None);
     }
@@ -172,6 +176,7 @@ fn a_written_file_reads_back_as_it_was_written() {
                 height,
                 width,
                 channels,
+                8,
                 depth(sixteen, Dither::None),
                 None,
                 given,
@@ -198,7 +203,8 @@ fn a_written_file_reads_back_as_it_was_written() {
 fn a_file_cut_anywhere_is_refused_or_read_whole() {
     let profile = metadata::profile(300, *b"RGB ", 2);
     let samples = picture(5 * 7 * 3, 17);
-    let written = output::png(&samples, 5, 7, 3, depth(true, Dither::None), Some(9), Some(&profile)).expect("a file");
+    let written =
+        output::png(&samples, 5, 7, 3, 8, depth(true, Dither::None), Some(9), Some(&profile)).expect("a file");
     let whole = jpeg_unround::png::read(&written.bytes, 0).expect("the whole file reads");
     for length in 0..written.bytes.len() {
         if let Ok(picture) = jpeg_unround::png::read(&written.bytes[..length], 0) {
@@ -211,11 +217,11 @@ fn a_file_cut_anywhere_is_refused_or_read_whole() {
 fn wrong_pictures_are_refused() {
     let samples = picture(12, 6);
     let refused = [
-        output::png(&samples, 2, 2, 3, Depth::default(), Some(10), None),
-        output::png(&samples, 2, 3, 3, Depth::default(), None, None),
-        output::png(&samples[..10], 2, 1, 5, Depth::default(), None, None),
-        output::png(&samples[..0], 0, 4, 3, Depth::default(), None, None),
-        output::png(&[f64::NAN; 3], 1, 1, 3, depth(true, Dither::None), None, None),
+        output::png(&samples, 2, 2, 3, 8, Depth::default(), Some(10), None),
+        output::png(&samples, 2, 3, 3, 8, Depth::default(), None, None),
+        output::png(&samples[..10], 2, 1, 5, 8, Depth::default(), None, None),
+        output::png(&samples[..0], 0, 4, 3, 8, Depth::default(), None, None),
+        output::png(&[f64::NAN; 3], 1, 1, 3, 8, depth(true, Dither::None), None, None),
     ];
     for result in refused {
         assert!(matches!(result, Err(Error::Options(_))), "{result:?}");

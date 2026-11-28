@@ -69,7 +69,7 @@ type Array = npt.NDArray[np.float64]
 type Observer = Callable[["Record"], bool | None]
 type Source = bytes | bytearray | memoryview | str | os.PathLike[str] | jpeg.Image
 
-ABI_VERSION: Final = 6
+ABI_VERSION: Final = 7
 """UNROUND_ABI_VERSION of the interface this module mirrors."""
 
 _MESSAGE_SIZE: Final = 4096
@@ -108,13 +108,15 @@ class _Input(ctypes.Structure):
         ("width", ctypes.c_uint32),
         ("color_space", ctypes.c_int32),
         ("count", ctypes.c_uint32),
+        ("bits", ctypes.c_uint32),
+        ("adobe_transform", ctypes.c_int32),
         ("components", ctypes.POINTER(_Component)),
     )
 
 
 # The sizes the interface's structures have on the 64-bit systems JPEG-Unround
 # supports; the header and the Rust crate assert the same numbers.
-_SIZES: Final = ((_Record, 64), (_Component, 152), (_Input, 24))
+_SIZES: Final = ((_Record, 64), (_Component, 152), (_Input, 32))
 
 _OBSERVER: Final = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.POINTER(_Record))
 
@@ -208,13 +210,13 @@ def _declare_all(library: ctypes.CDLL) -> None:
     _declare(library, "unround_result_excess", doubles, handle, u64, u64_out)
     written = (bytes_out, u64_out, *message)
     icc = (ctypes.c_char_p, u64)
-    _declare(library, "unround_tiff", i32, doubles, u64, u64, u64, i32, *icc, *written)
-    _declare(library, "unround_png", i32, doubles, u64, u64, u64, i32, i32, i32, *icc, *written)
-    _declare(library, "unround_pnm", i32, doubles, u64, u64, u64, i32, i32, *written)
+    _declare(library, "unround_tiff", i32, doubles, u64, u64, u64, i32, i32, *icc, *written)
+    _declare(library, "unround_png", i32, doubles, u64, u64, u64, i32, i32, i32, i32, *icc, *written)
+    _declare(library, "unround_pnm", i32, doubles, u64, u64, u64, i32, i32, i32, *written)
     _declare(library, "unround_orient", i32, doubles, u64, u64, u64, i32, doubles, u64_out, u64_out, *message)
     _declare(library, "unround_bytes_free", None, ctypes.POINTER(ctypes.c_uint8), u64)
-    _declare(library, "unround_to_rgb", i32, doubles, u64, u64, doubles)
-    _declare(library, "unround_to_ycbcr", i32, doubles, u64, u64, doubles)
+    _declare(library, "unround_to_rgb", i32, doubles, u64, u64, i32, doubles)
+    _declare(library, "unround_to_ycbcr", i32, doubles, u64, u64, i32, doubles)
     _declare(library, "unround_main", i32, size, strings)
 
 
@@ -291,8 +293,6 @@ def _pdhg_options(solver: PdhgOptions) -> list[str]:
         _number(solver.step_product),
         "--record-every",
         str(solver.record_every),
-        "--free-radius",
-        _number(solver.free_radius),
         "--threads",
         str(solver.threads),
     ]
@@ -304,6 +304,7 @@ def _pdhg_options(solver: PdhgOptions) -> list[str]:
         ("--relaxation", solver.relaxation),
         ("--norm-squared", solver.norm_squared),
         ("--partial-radius", solver.partial_radius),
+        ("--free-radius", solver.free_radius),
     ):
         if value is not None:
             result += [name, _number(value)]
@@ -790,7 +791,16 @@ def solve(image: jpeg.Image, settings: Settings | None = None, *, observer: Obse
         raw[index].v_samp_factor = int(component.v_samp_factor)
         table = np.asarray(component.quant_table, dtype=np.uint16).reshape(_BLOCK_SIZE)
         raw[index].quant_table = (ctypes.c_uint16 * _BLOCK_SIZE)(*(int(step) for step in table))
-    given = _Input(int(image.height), int(image.width), int(image.color_space), count, raw)
+    adobe = getattr(image, "adobe_transform", None)
+    given = _Input(
+        int(image.height),
+        int(image.width),
+        int(image.color_space),
+        count,
+        int(getattr(image, "precision", 8)),
+        -1 if adobe is None else int(adobe),
+        raw,
+    )
 
     def call(callback: object, result: ctypes._CArgObject, message: ctypes.Array[ctypes.c_char]) -> int:
         pointer = ctypes.byref(given)
@@ -839,14 +849,18 @@ def _profile(icc_profile: bytes | None) -> tuple[bytes | None, int]:
     return (None, 0) if icc_profile is None else (bytes(icc_profile), len(icc_profile))
 
 
-def tiff_bytes(picture: npt.ArrayLike, *, ycbcr: bool = False, icc_profile: bytes | None = None) -> bytes:
-    """A TIFF of the picture's samples in binary64, bit for bit: (height, width), or (height, width, 3).
+def tiff_bytes(
+    picture: npt.ArrayLike, *, ycbcr: bool = False, inks: bool = False, bits: int = 8, icc_profile: bytes | None = None
+) -> bytes:
+    """A TIFF of the picture's samples in binary64, bit for bit: (height, width), or (height, width, 1 to 4).
 
-    With ycbcr, the three samples of a pixel are JFIF's Y, Cb and Cr, and the file says so. The ICC
-    profile is embedded where it goes with the picture (jpeg.check_icc); otherwise it is left out, with
-    an UnroundWarning.
+    With ycbcr, the three samples of a pixel are JFIF's Y, Cb and Cr of samples of bits bits, and the
+    file says so; with inks, the four are C, M, Y and K. The ICC profile is embedded where it goes with
+    the picture (jpeg.check_icc; of inks a profile of CMYK); otherwise it is left out, with an
+    UnroundWarning.
     """
-    return _written("unround_tiff", picture, 1 if ycbcr else 0, *_profile(icc_profile))
+    photometric = 1 if ycbcr else 2 if inks else 0
+    return _written("unround_tiff", picture, photometric, bits, *_profile(icc_profile))
 
 
 _DITHERS: Final = {
@@ -871,13 +885,15 @@ def _dither(dither: str, channels: str | None) -> int:
 def png_bytes(  # noqa: PLR0913 -- the picture, its bits and dither, zlib's level and the profile
     picture: npt.ArrayLike,
     *,
+    bits: int = 8,
     sixteen: bool = False,
     dither: str = "blue-noise",
     dither_channels: str | None = None,
     compression: int | None = None,
     icc_profile: bytes | None = None,
 ) -> bytes:
-    """A PNG file of the picture's samples, of 8 bits, or of 16, made as a PNM file's are (docs/CLI.md).
+    """A PNG file of the picture's samples, in the units of bits bits, written in 8 bits, or in 16, made as
+    a PNM file's are (docs/CLI.md).
 
     dither is "blue-noise", the ordered dither of the blue-noise matrix, or "none", each sample rounded
     to the nearest level; dither_channels, for "blue-noise", is "apart" (None: the default) or
@@ -889,14 +905,20 @@ def png_bytes(  # noqa: PLR0913 -- the picture, its bits and dither, zlib's leve
         message = f"zlib's level is 0 to 9, or None, not {compression}"
         raise ValueError(message)
     made = _dither(dither, dither_channels)
-    return _written("unround_png", picture, 1 if sixteen else 0, made, level, *_profile(icc_profile))
+    return _written("unround_png", picture, bits, 1 if sixteen else 0, made, level, *_profile(icc_profile))
 
 
 def pnm_bytes(
-    picture: npt.ArrayLike, *, sixteen: bool = False, dither: str = "blue-noise", dither_channels: str | None = None
+    picture: npt.ArrayLike,
+    *,
+    bits: int = 8,
+    sixteen: bool = False,
+    dither: str = "blue-noise",
+    dither_channels: str | None = None,
 ) -> bytes:
-    """A PNM file of the picture's samples, of 8 bits, or of 16, made as png_bytes says (docs/CLI.md)."""
-    return _written("unround_pnm", picture, 1 if sixteen else 0, _dither(dither, dither_channels))
+    """A PNM file of the picture's samples, in the units of bits bits, written in 8 bits, or in 16, made as
+    png_bytes says (docs/CLI.md)."""
+    return _written("unround_pnm", picture, bits, 1 if sixteen else 0, _dither(dither, dither_channels))
 
 
 def oriented(picture: npt.ArrayLike, orientation: int) -> Array:
@@ -932,8 +954,9 @@ def oriented(picture: npt.ArrayLike, orientation: int) -> Array:
     return turned.reshape(shape if samples.ndim == 2 else (*shape, channels))  # noqa: PLR2004
 
 
-def to_rgb(planes: npt.ArrayLike) -> Array:
-    """JFIF's RGB, (height, width, 3), of Y, Cb and Cr planes, (3, height, width) (docs/MATH.md, 8)."""
+def to_rgb(planes: npt.ArrayLike, bits: int = 8) -> Array:
+    """JFIF's RGB, (height, width, 3), of Y, Cb and Cr planes, (3, height, width), of samples of bits bits,
+    the chroma centred on 2^(bits - 1) (docs/MATH.md, 8)."""
     values = np.ascontiguousarray(planes, dtype=np.float64)
     if values.ndim != _CHANNELS or values.shape[0] != _CHANNELS:
         message = f"the planes are (3, height, width), not {values.shape}"
@@ -941,14 +964,17 @@ def to_rgb(planes: npt.ArrayLike) -> Array:
     height, width = int(values.shape[1]), int(values.shape[2])
     picture = np.empty((height, width, _CHANNELS), dtype=np.float64)
     doubles = ctypes.POINTER(ctypes.c_double)
-    status = _library().unround_to_rgb(values.ctypes.data_as(doubles), height, width, picture.ctypes.data_as(doubles))
+    status = _library().unround_to_rgb(
+        values.ctypes.data_as(doubles), height, width, bits, picture.ctypes.data_as(doubles)
+    )
     if status != Status.OK:
         raise UnroundError(Status(status), "the planes were not converted")
     return picture
 
 
-def to_ycbcr(picture: npt.ArrayLike) -> Array:
-    """JFIF's Y, Cb and Cr planes, (3, height, width), of an RGB picture, (height, width, 3)."""
+def to_ycbcr(picture: npt.ArrayLike, bits: int = 8) -> Array:
+    """JFIF's Y, Cb and Cr planes, (3, height, width), of an RGB picture, (height, width, 3), of samples
+    of bits bits."""
     values = np.ascontiguousarray(picture, dtype=np.float64)
     if values.ndim != _CHANNELS or values.shape[2] != _CHANNELS:
         message = f"the picture is (height, width, 3), not {values.shape}"
@@ -956,7 +982,9 @@ def to_ycbcr(picture: npt.ArrayLike) -> Array:
     height, width = int(values.shape[0]), int(values.shape[1])
     planes = np.empty((_CHANNELS, height, width), dtype=np.float64)
     doubles = ctypes.POINTER(ctypes.c_double)
-    status = _library().unround_to_ycbcr(values.ctypes.data_as(doubles), height, width, planes.ctypes.data_as(doubles))
+    status = _library().unround_to_ycbcr(
+        values.ctypes.data_as(doubles), height, width, bits, planes.ctypes.data_as(doubles)
+    )
     if status != Status.OK:
         raise UnroundError(Status(status), "the picture was not converted")
     return planes

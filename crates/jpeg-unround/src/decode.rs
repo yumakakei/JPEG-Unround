@@ -14,7 +14,9 @@
 //! ([`Method::Mmse`], docs/MATH.md, 2.3), TV and TGV by the primal-dual method (5),
 //! and, for greyscale files, TV by the subgradient method of jpeg2png's kind (7),
 //! which is there to be compared with. A file in YCbCr is solved in YCbCr, and its picture is the RGB that
-//! JFIF's conversion gives (8); that of a file in RGB, or greyscale, is its canvas.
+//! JFIF's conversion gives (8); that of a file in RGB, or greyscale, is its canvas; that of a file in CMYK
+//! or YCCK, its inks. The samples are in their own units, 0 to `2^b - 1` for 8 or 12 bits. A lossless
+//! file is a picture of rounded samples ([`crate::rounded`]).
 
 use unround_jpeg::{ColorSpace, Image, Process};
 
@@ -81,8 +83,9 @@ impl Default for Settings {
 ///
 /// `picture` is in binary64, `height x width x channels`, interleaved: of a
 /// greyscale file or one in RGB, the solver's canvas itself, cut to the picture; of
-/// one in YCbCr, the RGB that JFIF's conversion gives of that (docs/MATH.md, 8). It
-/// is neither clamped nor rounded. `planes` are the canvas cut to the picture,
+/// one in YCbCr, the RGB that JFIF's conversion gives of that; of one in CMYK or
+/// YCCK, its inks (docs/MATH.md, 8). It is neither clamped nor rounded, and in the
+/// samples' units, 0 to `2^b - 1`. `planes` are the canvas cut to the picture,
 /// channel by channel, as the solver left it: the Y, Cb and Cr of a file in YCbCr.
 /// `coefficients` are every component's, each within its intervals. `result` is the
 /// solver's, `None` for the MMSE decoder.
@@ -94,8 +97,10 @@ pub struct Decoded {
     pub height: usize,
     /// Columns.
     pub width: usize,
-    /// Samples to a pixel: 1 or 3.
+    /// Samples to a pixel: 1, 3 or 4.
     pub channels: usize,
+    /// The bits of the samples, 8 or 12, whose units the picture is in.
+    pub bits: u32,
     /// The canvas cut to the picture, channel by channel.
     pub planes: Vec<f64>,
     /// The file's color space.
@@ -135,18 +140,24 @@ pub struct Component {
     pub v_samp_factor: usize,
 }
 
-/// What a reconstruction starts from: the picture's size, its color space, and its
-/// components, as a file holds them or as they are given; and the file's ICC profile
-/// and EXIF orientation, which the reconstruction carries along.
+/// What a reconstruction starts from: the picture's size, the bits of its samples,
+/// its color space, and its components, as a file holds them or as they are given;
+/// and the file's ICC profile and EXIF orientation, which the reconstruction carries
+/// along.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Input {
     /// Rows of the picture.
     pub height: usize,
     /// Columns of the picture.
     pub width: usize,
+    /// The bits of the samples, 8 or 12.
+    pub bits: u32,
     /// The color space of the components.
     pub color_space: ColorSpace,
-    /// The components: one, or three.
+    /// The transform flag of the file's Adobe segment, where it has one: a file of
+    /// four components with one holds the complements of its inks.
+    pub adobe_transform: Option<u8>,
+    /// The components: one, three or four.
     pub components: Vec<Component>,
     /// The ICC profile, where there is one.
     pub icc_profile: Option<Vec<u8>>,
@@ -166,29 +177,20 @@ impl Input {
     ///
     /// # Errors
     ///
-    /// [`Error::Unsupported`] for a file this reconstruction does not take: one of
-    /// 12-bit samples, a lossless one, or one of other than one or three components.
+    /// [`Error::Unsupported`] for a file this reconstruction does not take: a lossless
+    /// one, which is a picture of rounded samples ([`crate::rounded::reconstruct_lossless`]),
+    /// or one of a color space other than greyscale, YCbCr, RGB, CMYK and YCCK.
     pub fn of_image(image: &Image) -> Result<Self, Error> {
         if image.process() == Process::Lossless {
             return Err(Error::Unsupported(format!(
-                "a lossless JPEG file, of {}-bit samples, is not reconstructed",
+                "a lossless JPEG file, of {}-bit samples, is a picture of rounded samples, reconstructed as one",
                 image.precision()
             )));
         }
-        if image.precision() != 8 {
+        if image.color_space() == ColorSpace::Other {
             return Err(Error::Unsupported(format!(
-                "a JPEG file of {}-bit samples is not reconstructed",
-                image.precision()
-            )));
-        }
-        if !matches!(
-            image.color_space(),
-            ColorSpace::Grayscale | ColorSpace::YCbCr | ColorSpace::Rgb
-        ) {
-            return Err(Error::Unsupported(format!(
-                "a JPEG file of {} components, of the color space {:?}, is not reconstructed",
-                image.components().len(),
-                image.color_space()
+                "a JPEG file of {} components, of no color space it names, is not reconstructed",
+                image.components().len()
             )));
         }
         let components = image
@@ -206,7 +208,9 @@ impl Input {
         Ok(Self {
             height: blocks(image.height()),
             width: blocks(image.width()),
+            bits: u32::from(image.precision()),
             color_space: image.color_space(),
+            adobe_transform: image.adobe_transform(),
             components,
             icc_profile: image.icc_profile().map(<[u8]>::to_vec),
             exif_orientation: i32::from(image.exif_orientation()),
@@ -226,7 +230,7 @@ impl Input {
 }
 
 /// The data term of component `index`: the one of every component, or its own; of
-/// Cb and Cr in a file in YCbCr, that of the chroma ([`DataTerm::of_chroma`]).
+/// Cb and Cr in a file in YCbCr or YCCK, that of the chroma ([`DataTerm::of_chroma`]).
 fn data_of(settings: &Settings, index: usize, count: usize, color_space: ColorSpace) -> Result<DataTerm, Error> {
     let data = match settings.data.len() {
         1 => settings.data[0],
@@ -237,11 +241,12 @@ fn data_of(settings: &Settings, index: usize, count: usize, color_space: ColorSp
             )));
         }
     };
-    Ok(if color_space == ColorSpace::YCbCr && index > 0 {
-        data.of_chroma()
-    } else {
-        data
-    })
+    let chroma = match color_space {
+        ColorSpace::YCbCr => index > 0,
+        ColorSpace::Ycck => index == 1 || index == 2,
+        _ => false,
+    };
+    Ok(if chroma { data.of_chroma() } else { data })
 }
 
 /// The frame of an input's components (docs/MATH.md, 1.3), with the model of the
@@ -255,10 +260,10 @@ fn data_of(settings: &Settings, index: usize, count: usize, color_space: ColorSp
 /// multiples.
 pub fn frame_of(input: &Input, settings: &Settings) -> Result<Frame, Error> {
     let count = input.components.len();
-    let expected = if input.color_space == ColorSpace::Grayscale {
-        1
-    } else {
-        3
+    let expected = match input.color_space {
+        ColorSpace::Grayscale => 1,
+        ColorSpace::Cmyk | ColorSpace::Ycck => 4,
+        _ => 3,
     };
     if count != expected {
         return Err(Error::Unsupported(format!(
@@ -275,6 +280,7 @@ pub fn frame_of(input: &Input, settings: &Settings) -> Result<Frame, Error> {
             component.rows,
             component.columns,
             &component.quant_table,
+            input.bits,
             &data,
             None,
         )?);
@@ -321,7 +327,8 @@ pub fn solve(input: &Input, settings: &Settings, observer: Option<&mut Observer<
 }
 
 /// A reconstruction of an input from its canvas and its coefficients on the frame:
-/// the canvas cut to the picture, and of a file in YCbCr JFIF's RGB of it.
+/// the canvas cut to the picture, of a file in YCbCr JFIF's RGB of it, and of one in
+/// CMYK or YCCK its inks.
 ///
 /// # Errors
 ///
@@ -350,7 +357,11 @@ pub(crate) fn decoded_of(
         }
     }
     let (picture, channels) = match (input.color_space, count) {
-        (ColorSpace::YCbCr, _) => (colour::to_rgb(&planes, height, width)?, 3),
+        (ColorSpace::YCbCr, _) => (colour::to_rgb(&planes, height, width, input.bits)?, 3),
+        (ColorSpace::Cmyk | ColorSpace::Ycck, _) => {
+            let shape = (input.color_space == ColorSpace::Ycck, input.adobe_transform.is_some());
+            (colour::to_inks(&planes, height, width, input.bits, shape)?, 4)
+        }
         (_, 1) => (planes.clone(), 1),
         _ => {
             let size = height * width;
@@ -368,6 +379,7 @@ pub(crate) fn decoded_of(
         height,
         width,
         channels,
+        bits: input.bits,
         planes,
         color_space: input.color_space,
         coefficients,

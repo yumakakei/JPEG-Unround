@@ -869,8 +869,8 @@ def test_a_png_file_is_reconstructed_within_its_intervals(method: Method, *, six
     assert decoded.alpha_result is not None
     assert len(decoded.alpha_result.history.iterations) > 0
     assert (decoded.exif_orientation, decoded.icc_profile) == (0, None)
-    # Rounded to its own bits without a dither, the result gives back the file.
-    assert native.png_bytes(decoded.picture, sixteen=sixteen, dither="none") == data
+    # In its own units, rounded to its own bits without a dither, the result gives back the file.
+    assert native.png_bytes(decoded.picture, bits=decoded.bits, sixteen=sixteen, dither="none") == data
 
 
 def test_a_png_file_decodes_as_the_command_line_writes_it(tmp_path: Path) -> None:

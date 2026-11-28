@@ -24,14 +24,8 @@ use crate::dct::{self, BLOCK, BLOCK_SIZE};
 use crate::error::Error;
 use crate::exact::{Sum, nearest_from_usize};
 use crate::kernels;
-use crate::model::{Problem, Step, Tgv, Tv};
+use crate::model::{self, Problem, Step, Tgv, Tv};
 use crate::operators::{self, Shape, tensor_square, vector_square};
-
-/// Where the samples beyond the blocks start, and the centre of their box in 6.6.
-pub const FREE_CENTRE: f64 = 128.0;
-
-/// `R` of 6.6 by default: the box of a solution whose samples lie within [0, 255].
-pub const FREE_RADIUS: f64 = 255.0;
 
 /// A component on the canvas: its problem, for its own samples, and the ratio of
 /// its cells, `(r_v, r_h)`: the canvas's samples per sample of the component down
@@ -166,6 +160,12 @@ impl Frame {
         if channels.is_empty() {
             return Err(Error::Unsupported("a frame has a channel at least".into()));
         }
+        let bits = channels[0].problem.bits();
+        if channels.iter().any(|channel| channel.problem.bits() != bits) {
+            return Err(Error::Unsupported(
+                "the samples of a frame's channels have the same bits".into(),
+            ));
+        }
         for channel in &channels {
             let (down, across) = channel.ratio;
             let (rows, columns) = channel.extent();
@@ -185,6 +185,26 @@ impl Frame {
             height,
             width,
         })
+    }
+
+    /// The bits of the samples, 8 or 12: those of every channel's problem.
+    #[must_use]
+    pub fn bits(&self) -> u32 {
+        self.channels[0].problem.bits()
+    }
+
+    /// Where the samples beyond the blocks start, and the centre of their box in 6.6:
+    /// `2^(b-1)`, 128 of 8 bits.
+    #[must_use]
+    pub fn free_centre(&self) -> f64 {
+        model::middle_of_bits(self.bits())
+    }
+
+    /// `R` of 6.6 by default: the box of a solution whose samples lie within
+    /// `[0, 2^b - 1]`, 255 of 8 bits.
+    #[must_use]
+    pub fn free_radius(&self) -> f64 {
+        model::top_of_bits(self.bits())
     }
 
     /// The frame of one component, whose canvas is its blocks: nothing is free.
@@ -512,7 +532,7 @@ pub fn excess(frame: &Frame, canvas: &[f64]) -> Vec<Vec<f64>> {
 /// to their intervals (docs/MATH.md, 5).
 ///
 /// Each component's canvas is the inverse DCT of its coefficients, repeated over the
-/// cells, and [`FREE_CENTRE`] beyond its blocks.
+/// cells, and [`Frame::free_centre`] beyond its blocks.
 ///
 /// # Errors
 ///
@@ -528,6 +548,7 @@ pub fn start(frame: &Frame, coefficients: Option<&[Vec<f64>]>) -> Result<Primal,
         )));
     }
     let plane = frame.plane();
+    let centre = frame.free_centre();
     let mut chosen = Vec::with_capacity(frame.channels.len());
     let mut canvas = vec![0.0; frame.samples()];
     for (index, channel) in frame.channels.iter().enumerate() {
@@ -560,7 +581,7 @@ pub fn start(frame: &Frame, coefficients: Option<&[Vec<f64>]>) -> Result<Primal,
                     *entry = if i < rows_covered && j < columns_covered {
                         value
                     } else {
-                        FREE_CENTRE
+                        centre
                     };
                 }
             }
@@ -618,7 +639,7 @@ pub fn conjugate(frame: &Frame, xi: &[f64], radius: f64) -> f64 {
                     magnitude.add(zeta.abs());
                 }
             }
-            value += FREE_CENTRE * beyond.total() + radius * magnitude.total();
+            value += frame.free_centre() * beyond.total() + radius * magnitude.total();
         }
     }
     value

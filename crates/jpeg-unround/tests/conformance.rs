@@ -190,7 +190,9 @@ impl Case {
         Input {
             height: self.height,
             width: self.width,
+            bits: 8,
             color_space: self.colour_space(),
+            adobe_transform: None,
             components: self
                 .parts
                 .iter()
@@ -309,7 +311,7 @@ fn check_model(case: &Case, input: &Input, settings: &Settings) {
             Method::Tgv => Weights::Tgv(&settings.tgv),
             _ => Weights::Tv(&settings.tv),
         };
-        let plan = pdhg::plan(&settings.pdhg, weights).expect("a plan");
+        let plan = pdhg::plan(&settings.pdhg, weights, 8).expect("a plan");
         let steps = pdhg::steps(plan.norm_squared, plan.step_ratio, plan.step_product).expect("the steps");
         assert_eq!(
             (steps.0.to_bits(), steps.1.to_bits()),
@@ -515,7 +517,7 @@ fn the_command_line_writes_the_library_s_result() {
             decoded.height,
             decoded.width,
             decoded.channels,
-            false,
+            tiff::Photometric::Plain,
             None,
         )
         .expect("a file");

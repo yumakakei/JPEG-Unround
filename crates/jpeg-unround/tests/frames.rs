@@ -36,6 +36,7 @@ fn blank(height: usize, width: usize) -> Problem {
         blocks.0,
         blocks.1,
         &[1; BLOCK_SIZE],
+        8,
         &DataTerm::default(),
         None,
     )
@@ -588,7 +589,7 @@ fn the_bound_of_the_free_samples() {
             problem.height(),
             problem.width(),
         ));
-        magnitude += conjugate.abs() + frames::FREE_CENTRE * size + 10.0 * size;
+        magnitude += conjugate.abs() + 128.0 * size + 10.0 * size;
     }
     assert!(free > 0.0);
     assert!(((some - none) - 10.0 * free).abs() <= gamma(frame.samples() + 8) * 2.0 * magnitude);

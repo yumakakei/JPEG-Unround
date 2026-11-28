@@ -41,7 +41,7 @@ fn smooth(channels: usize, height: usize, width: usize) -> (Vec<f64>, Vec<u16>) 
         }
     }
     // The nearest levels, halves away from 0, as the library rounds 8-bit output.
-    let levels = output::eight_bits(&values, 1, values.len(), 1, output::Dither::None)
+    let levels = output::eight_bits(&values, 1, values.len(), 1, 8, output::Dither::None)
         .expect("finite values")
         .into_iter()
         .map(u16::from)
@@ -50,25 +50,26 @@ fn smooth(channels: usize, height: usize, width: usize) -> (Vec<f64>, Vec<u16>) 
 }
 
 #[test]
-fn the_intervals_are_half_a_level_on_each_side_within_0_and_255() {
-    // From half a level below, taken, to half a level above, left out: the double
-    // below it, but at 255.
+fn the_intervals_are_half_a_level_on_each_side_within_the_range() {
+    // In the samples' own units: from half a level below, taken, to half a level above,
+    // left out: the double below it, but at the top.
     let levels = [0u16, 1, 128, 254, 255];
     let model = Model::new(&levels, (1, 1, 5), 8, &Data::default()).expect("a model");
+    assert_eq!(model.bits(), 8);
     assert_eq!(model.low(), [0.0, 0.5, 127.5, 253.5, 254.5]);
     let below = [0.5_f64, 1.5, 128.5, 254.5].map(f64::next_down);
     assert_eq!(model.high(), [below[0], below[1], below[2], below[3], 255.0]);
     assert_eq!(model.centres(), [0.0, 1.0, 128.0, 254.0, 255.0]);
-    // Four bits: levels of 17, half of it on each side.
+    // Four bits: 0 to 15.
     let model = Model::new(&[0, 3, 15], (1, 1, 3), 4, &Data::default()).expect("a model");
-    assert_eq!(model.low(), [0.0, 42.5, 246.5]);
-    assert_eq!(model.high(), [8.5_f64.next_down(), 59.5_f64.next_down(), 255.0]);
-    assert_eq!(model.centres(), [0.0, 51.0, 255.0]);
-    // Sixteen bits: (2v -+ 1) 255 / 131070, rounded inward; the centre the nearest.
-    let model = Model::new(&[1000], (1, 1, 1), 16, &Data::default()).expect("a model");
-    assert_eq!(against(model.low()[0], 1999 * 255, 131_070), Ordering::Greater);
-    assert_eq!(against(model.high()[0], 2001 * 255, 131_070), Ordering::Less);
-    assert_eq!(model.centres()[0], 1000.0 * 255.0 / 65535.0);
+    assert_eq!(model.low(), [0.0, 2.5, 14.5]);
+    assert_eq!(model.high(), [0.5_f64.next_down(), 3.5_f64.next_down(), 15.0]);
+    assert_eq!(model.centres(), [0.0, 3.0, 15.0]);
+    // Sixteen bits: 0 to 65535, a level as wide as one of 8 bits.
+    let model = Model::new(&[1000, 65535], (1, 1, 2), 16, &Data::default()).expect("a model");
+    assert_eq!(model.low(), [999.5, 65534.5]);
+    assert_eq!(model.high(), [1000.5_f64.next_down(), 65535.0]);
+    assert_eq!(model.centres(), [1000.0, 65535.0]);
     // A slack widens them, within 0 and 255.
     let data = Data { mu: 0.0, slack: 0.25 };
     let model = Model::new(&[0, 100, 255], (1, 1, 3), 8, &data).expect("a model");
@@ -79,6 +80,47 @@ fn the_intervals_are_half_a_level_on_each_side_within_0_and_255() {
         Model::new(&[1, 2], (1, 1, 1), 8, &Data::default()),
         Model::new(&[1], (1, 1, 1), 3, &Data::default()),
         Model::new(&[1], (1, 1, 1), 8, &Data { mu: -1.0, slack: 0.0 }),
+    ] {
+        assert!(wrong.is_err());
+    }
+}
+
+#[test]
+#[expect(clippy::float_cmp, reason = "the ends are doubles, compared exactly")]
+fn a_lossless_level_stands_for_the_integers_that_its_point_transform_took_down() {
+    // 8 bits and the point transform 2: level u stands for u to u + 3, each of them
+    // rounded, so for u - 1/2 to u + 7/2, left out; the last level up to 255.
+    let model = Model::of_lossless(&[0, 4, 8, 252], (1, 1, 4), 8, 2, &Data::default()).expect("a model");
+    assert_eq!(model.low(), [0.0, 3.5, 7.5, 251.5]);
+    assert_eq!(
+        model.high(),
+        [3.5_f64.next_down(), 7.5_f64.next_down(), 11.5_f64.next_down(), 255.0]
+    );
+    assert_eq!(model.centres(), [1.5, 5.5, 9.5, 253.5]);
+    // Without a point transform, the intervals of a PNG file of the same bits.
+    let levels: Vec<u16> = (0..4096).step_by(7).collect();
+    let count = levels.len();
+    let lossless = Model::of_lossless(&levels, (1, 1, count), 12, 0, &Data::default()).expect("a model");
+    let near = Model::of_lossless(&[0, 4095], (1, 1, 2), 12, 0, &Data::default()).expect("a model");
+    assert_eq!(near.high(), [0.5_f64.next_down(), 4095.0]);
+    for (&level, (&low, &high)) in levels.iter().zip(lossless.low().iter().zip(lossless.high())) {
+        let level = f64::from(level);
+        assert_eq!(low, (level - 0.5).max(0.0));
+        assert_eq!(
+            high,
+            if level == 4095.0 {
+                4095.0
+            } else {
+                (level + 0.5).next_down()
+            }
+        );
+    }
+    for wrong in [
+        Model::of_lossless(&[1], (1, 1, 1), 8, 1, &Data::default()),
+        Model::of_lossless(&[0], (1, 1, 1), 8, 8, &Data::default()),
+        Model::of_lossless(&[0], (1, 1, 1), 1, 0, &Data::default()),
+        Model::of_lossless(&[0], (1, 1, 1), 17, 0, &Data::default()),
+        Model::of_lossless(&[4096], (1, 1, 1), 12, 0, &Data::default()),
     ] {
         assert!(wrong.is_err());
     }
@@ -97,23 +139,19 @@ fn every_interval_holds_the_doubles_that_round_to_its_level() {
         let top = (1u32 << bits) - 1;
         let levels: Vec<u16> = (0..=top).map(|level| u16::try_from(level).expect("16 bits")).collect();
         let model = Model::new(&levels, (1, 1, levels.len()), bits, &Data::default()).expect("a model");
-        let wide = i128::from(top);
         for (level, (&low, &high)) in (0..).zip(model.low().iter().zip(model.high())) {
-            // The least double at or above max(0, (v - 1/2) s).
-            if level == 0 {
-                assert_eq!(low, 0.0);
+            let value = f64::from(level);
+            // max(0, v - 1/2), a double; the greatest double below v + 1/2, or the top.
+            assert_eq!(low, (value - 0.5).max(0.0), "{bits}: {level}");
+            if level == top {
+                assert_eq!(high, f64::from(top));
             } else {
-                let (numerator, denominator) = ((2 * level - 1) * 255, 2 * wide);
-                assert_ne!(against(low, numerator, denominator), Ordering::Less, "{bits}: {level}");
-                assert_eq!(against(low.next_down(), numerator, denominator), Ordering::Less);
-            }
-            // The greatest double below (v + 1/2) s, or 255 at the last level.
-            if level == wide {
-                assert_eq!(high, 255.0);
-            } else {
-                let (numerator, denominator) = ((2 * level + 1) * 255, 2 * wide);
-                assert_eq!(against(high, numerator, denominator), Ordering::Less, "{bits}: {level}");
-                assert_ne!(against(high.next_up(), numerator, denominator), Ordering::Less);
+                assert_eq!(
+                    against(high, 2 * i128::from(level) + 1, 2),
+                    Ordering::Less,
+                    "{bits}: {level}"
+                );
+                assert_ne!(against(high.next_up(), 2 * i128::from(level) + 1, 2), Ordering::Less);
             }
         }
         if bits != 8 && bits != 16 {
@@ -129,13 +167,13 @@ fn every_interval_holds_the_doubles_that_round_to_its_level() {
             .collect();
         let count = ends.len();
         let made: Vec<u32> = if bits == 8 {
-            output::eight_bits(&ends, 1, count, 1, output::Dither::None)
+            output::eight_bits(&ends, 1, count, 1, bits, output::Dither::None)
                 .expect("finite samples")
                 .into_iter()
                 .map(u32::from)
                 .collect()
         } else {
-            output::sixteen_bits(&ends, 1, count, 1, output::Dither::None)
+            output::sixteen_bits(&ends, 1, count, 1, bits, output::Dither::None)
                 .expect("finite samples")
                 .into_iter()
                 .map(u32::from)

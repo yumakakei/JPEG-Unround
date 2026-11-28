@@ -20,7 +20,7 @@
 mod support;
 
 use jpeg_unround::dct;
-use jpeg_unround::frames::{self, FREE_CENTRE, Frame, Tensor, Vector};
+use jpeg_unround::frames::{self, Frame, Tensor, Vector};
 use jpeg_unround::model::{DataTerm, Tgv, Tv};
 use jpeg_unround::planar::Layout;
 use jpeg_unround::records::Values;
@@ -71,7 +71,7 @@ fn conjugate_terms(frame: &Frame, xi: &[f64], radius: f64) -> f64 {
                 .zip(&averaged)
                 .map(|(&sample, &average)| (sample - average).abs())
                 .sum();
-            total += (FREE_CENTRE + radius) * magnitude;
+            total += (frame.free_centre() + radius) * magnitude;
         }
     }
     total

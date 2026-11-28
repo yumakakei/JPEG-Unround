@@ -6,23 +6,26 @@
 // GNU General Public License, version 3 or any later version
 // (LICENSES/GPL-3.0-or-later.txt).
 
-//! Pictures of rounded samples -- 8-bit PNG files, say -- reconstructed within the
-//! intervals of their samples by TV or TGV (docs/MATH.md, 11).
+//! Pictures of rounded samples -- 8-bit PNG files, say, and lossless JPEG files --
+//! reconstructed within the intervals of their samples by TV or TGV (docs/MATH.md,
+//! 11).
 //!
-//! A sample of level `v` of a file of `b` bits stands for every value that rounds to
-//! `v s`, `s = 255 / (2^b - 1)`: from half a level below it to half a level above,
-//! that end left out, within 0 to 255. The unknown is the picture
-//! itself, `C x H x W` values, channel by channel, each row by row; nothing is free.
+//! The samples are in their own units, 0 to `2^b - 1` for a file of `b` bits. A sample
+//! of level `v` stands for every value that rounds to it: from half a level below it
+//! to half a level above, that end left out, within 0 to `2^b - 1`. A lossless JPEG
+//! file's level `u`, of the point transform `Pt`, stands for the integers `u` to
+//! `u + 2^Pt - 1`, and so for the values from `u - 1/2` to `u + 2^Pt - 1/2`. The
+//! unknown is the picture itself, `C x H x W` values, channel by channel, each row by row; nothing is free.
 //! The methods are those of [`crate::pdhg`], with its options and defaults but those
 //! of when they stop and TGV's ratio of the steps, computed on the picture in its
 //! natural layout, a channel's plane at a time.
 
 use crate::dct::multiply_add;
 use crate::error::Error;
-use crate::exact::{Ratio, Sum, added, lanes, nearest_from_usize, quotient};
+use crate::exact::{Sum, added, lanes, nearest_from_usize};
 use crate::frames::{Tensor, Vector};
 use crate::kernels::{self, at_least, at_most};
-use crate::model::{Tgv, Tv};
+use crate::model::{self, Tgv, Tv};
 use crate::operators::{Shape, backward_x, backward_y, forward_x, forward_y, tensor_square, vector_square};
 use crate::pdhg::{self, Observer, Options, Plan, Record, Weights};
 use crate::results::{History, Recorder, Stop};
@@ -43,18 +46,30 @@ pub const TV_RATIO: f64 = pdhg::TV_RATIO;
 /// across a band.
 pub const TGV_RATIO: f64 = 0.3;
 
-/// The options with the defaults of a picture of rounded samples in place of
-/// `None`: [`TOLERANCE`] times the first-order weight `alpha`, [`ITERATIONS`], and
-/// the ratio of the steps over `alpha` squared; the tolerance and the ratio as they
-/// are where the defaults do not follow the weight.
-fn defaults(options: &Options, alpha: f64, ratio: f64) -> Options {
-    let scale = if options.scale_with_weight { alpha } else { 1.0 };
+/// The options with the defaults of a picture of rounded samples of `bits` bits in
+/// place of `None`: [`TOLERANCE`] times the first-order weight `alpha` and `psi`,
+/// [`ITERATIONS`], and the ratio of the steps times `psi^2 / alpha^2`, `psi` of
+/// [`model::units_of_bits`]; the tolerance and the ratio as they are where the
+/// defaults do not follow the weight and the bits.
+fn defaults(options: &Options, alpha: f64, ratio: f64, bits: u32) -> Options {
+    let (scale, units) = if options.scale_with_weight {
+        (alpha, model::units_of_bits(bits))
+    } else {
+        (1.0, 1.0)
+    };
     Options {
         iterations: options.iterations.or(Some(ITERATIONS)),
-        tolerance: options.tolerance.or(Some(TOLERANCE * scale)),
-        step_ratio: options.step_ratio.or(Some(ratio / (scale * scale))),
+        tolerance: options.tolerance.or(Some(TOLERANCE * scale * units)),
+        step_ratio: options.step_ratio.or(Some(ratio * (units * units) / (scale * scale))),
         ..*options
     }
+}
+
+/// The plan of a method on a picture of rounded samples of `bits` bits: [`pdhg::plan`]
+/// of the options with the defaults of [`defaults`], of the first-order weight `alpha`
+/// and the ratio of the steps `ratio`.
+fn settle(options: &Options, weights: Weights<'_>, (alpha, ratio): (f64, f64), bits: u32) -> Result<Plan, Error> {
+    pdhg::plan(&defaults(options, alpha, ratio, bits), weights, bits)
 }
 
 /// The data term of a picture of rounded samples: its weight, and the slack of the
@@ -78,11 +93,12 @@ pub struct Model {
     high: Vec<f64>,
     centre: Vec<f64>,
     mu: f64,
+    bits: u32,
 }
 
 impl Model {
     /// The model of a picture of `channels x height x width` levels of `bits` bits
-    /// (1, 2, 4, 8 or 16), channel by channel, each row by row.
+    /// (1, 2, 4, 8 or 16, a PNG file's), channel by channel, each row by row.
     ///
     /// # Errors
     ///
@@ -90,6 +106,47 @@ impl Model {
     /// levels out of their range, and a weight or a slack that is negative or not
     /// finite.
     pub fn new(levels: &[u16], size: (usize, usize, usize), bits: u32, data: &Data) -> Result<Self, Error> {
+        if ![1, 2, 4, 8, 16].contains(&bits) {
+            return Err(Error::Options(format!("samples of 1, 2, 4, 8 or 16 bits, not {bits}")));
+        }
+        Self::build(levels, size, (bits, 0), data)
+    }
+
+    /// The model of a lossless JPEG file's samples, `channels x height x width` of
+    /// `bits` bits (2 to 16) and the point transform `point_transform`, below `bits`:
+    /// levels that are multiples of `2^Pt`, as its decoder gives them back.
+    ///
+    /// # Errors
+    ///
+    /// As [`Model::new`], and for a point transform out of its range or a level that is
+    /// not a multiple of `2^Pt`.
+    pub fn of_lossless(
+        levels: &[u16],
+        size: (usize, usize, usize),
+        bits: u32,
+        point_transform: u32,
+        data: &Data,
+    ) -> Result<Self, Error> {
+        if !(2..=16).contains(&bits) || point_transform >= bits {
+            return Err(Error::Options(format!(
+                "a lossless file of 2 to 16 bits and a point transform below them, not {bits} and {point_transform}"
+            )));
+        }
+        let unit = 1u32 << point_transform;
+        if let Some(&level) = levels.iter().find(|&&level| !u32::from(level).is_multiple_of(unit)) {
+            return Err(Error::Options(format!(
+                "a level of the point transform {point_transform} is a multiple of {unit}, not {level}"
+            )));
+        }
+        Self::build(levels, size, (bits, point_transform), data)
+    }
+
+    fn build(
+        levels: &[u16],
+        size: (usize, usize, usize),
+        (bits, point): (u32, u32),
+        data: &Data,
+    ) -> Result<Self, Error> {
         let (channels, height, width) = size;
         let count = channels.checked_mul(height).and_then(|plane| plane.checked_mul(width));
         if count != Some(levels.len()) || levels.is_empty() {
@@ -97,9 +154,6 @@ impl Model {
                 "a picture of {channels} x {height} x {width} levels, not empty, and not of {}",
                 levels.len()
             )));
-        }
-        if ![1, 2, 4, 8, 16].contains(&bits) {
-            return Err(Error::Options(format!("samples of 1, 2, 4, 8 or 16 bits, not {bits}")));
         }
         if !(data.mu >= 0.0 && data.mu.is_finite() && data.slack >= 0.0 && data.slack.is_finite()) {
             return Err(Error::Options(format!(
@@ -113,7 +167,7 @@ impl Model {
                 "a level of {bits} bits is at most {top}, not {level}"
             )));
         }
-        let tables = Tables::new(top, data.slack);
+        let tables = Tables::new(top, point, data.slack);
         let lookup = |table: &[f64]| -> Vec<f64> { levels.iter().map(|&level| table[usize::from(level)]).collect() };
         Ok(Self {
             channels,
@@ -122,6 +176,7 @@ impl Model {
             high: lookup(&tables.high),
             centre: lookup(&tables.centre),
             mu: data.mu,
+            bits,
         })
     }
 
@@ -165,6 +220,12 @@ impl Model {
     #[must_use]
     pub fn mu(&self) -> f64 {
         self.mu
+    }
+
+    /// The bits of the samples, whose units the picture is in, 0 to `2^b - 1`.
+    #[must_use]
+    pub fn bits(&self) -> u32 {
+        self.bits
     }
 
     fn plane(&self) -> usize {
@@ -255,79 +316,31 @@ struct Tables {
 }
 
 impl Tables {
-    /// For levels 0 to `top`, `s = 255 / top`: without slack, the doubles within the
-    /// half-open interval `max(0, (v - 1/2) s) <= x < (v + 1/2) s`, or `<= 255` at the
-    /// last level, its ends rationals rounded inward, the lower one up to the least
-    /// double at or above it and the upper one down to the greatest double below it;
-    /// with a slack, `max(0, ((v - 1/2) - slack) s)` and `min(255, ((v + 1/2) + slack)
-    /// s)`, both taken, in floating point. And the centre `v s`, the nearest double
+    /// For levels 0 to `top`, of the point transform `point` (0 of a PNG file):
+    /// without slack, the doubles within the half-open interval
+    /// `max(0, v - 1/2) <= x < v + 2^Pt - 1/2`, or `<= top` at the last level, whose
+    /// ends are doubles, the upper one taken as the greatest double below it; with a
+    /// slack, `max(0, (v - 1/2) - slack)` and `min(top, (v + 2^Pt - 1/2) + slack)`, both
+    /// taken, in floating point. And the centre `v + (2^Pt - 1) / 2`, exact
     /// (docs/MATH.md, 11).
-    fn new(top: u32, slack: f64) -> Self {
-        let wide = i128::from(top);
-        let step = Ratio::new(255, wide).nearest();
+    fn new(top: u32, point: u32, slack: f64) -> Self {
+        let unit = f64::from(1u32 << point);
+        let last = f64::from(top);
         let (mut low, mut high, mut centre) = (Vec::new(), Vec::new(), Vec::new());
         for level in 0..=top {
-            let value = i128::from(level);
+            let own = f64::from(level);
+            // Exact: integers below 2^17, and halves of them.
+            let (lower, upper) = (own - 0.5, (own + unit) - 0.5);
             let (below, above) = if slack == 0.0 {
-                (
-                    at_or_above((2 * value - 1) * 255, 2 * wide),
-                    under((2 * value + 1) * 255, 2 * wide),
-                )
+                (lower, if upper > last { last } else { upper.next_down() })
             } else {
-                let own = f64::from(level);
-                (((own - 0.5) - slack) * step, ((own + 0.5) + slack) * step)
+                (lower - slack, upper + slack)
             };
             low.push(at_least(below, 0.0));
-            high.push(at_most(above, 255.0));
-            centre.push(Ratio::new(value * 255, wide).nearest());
+            high.push(at_most(above, last));
+            centre.push(own + (unit - 1.0) / 2.0);
         }
         Self { low, high, centre }
-    }
-}
-
-/// A double as `mantissa / 2^power`, exactly: 0, or a normal double of magnitude below
-/// 2^53.
-#[expect(clippy::as_conversions, reason = "the fields of a double's bits")]
-fn dyadic(value: f64) -> (i128, u32) {
-    let bits = value.to_bits();
-    let exponent = (bits >> 52) & 0x7FF;
-    if exponent == 0 {
-        assert!(value == 0.0, "no subnormal numbers here");
-        return (0, 0);
-    }
-    let mantissa = i128::from((bits & ((1 << 52) - 1)) | (1 << 52));
-    let power = 1075 - exponent as u32;
-    (if value < 0.0 { -mantissa } else { mantissa }, power)
-}
-
-/// Whether a double lies below `numerator / denominator`, `denominator > 0`: exactly,
-/// as `mantissa denominator < numerator 2^power`, for the ends of the intervals of
-/// rounded samples (numerators below 2^26, denominators below 2^18, doubles from 2^-10
-/// to 2^9).
-fn lies_below(value: f64, numerator: i128, denominator: i128) -> bool {
-    let (mantissa, power) = dyadic(value);
-    mantissa * denominator < numerator << power
-}
-
-/// The least double at or above `numerator / denominator`: the nearest, or the one
-/// above it where the nearest lies below.
-fn at_or_above(numerator: i128, denominator: i128) -> f64 {
-    let near = quotient(numerator, denominator);
-    if lies_below(near, numerator, denominator) {
-        near.next_up()
-    } else {
-        near
-    }
-}
-
-/// The greatest double below `numerator / denominator`: the nearest, or the one below
-/// it where the nearest does not lie below.
-fn under(numerator: i128, denominator: i128) -> f64 {
-    let near = quotient(numerator, denominator);
-    if lies_below(near, numerator, denominator) {
-        near
-    } else {
-        near.next_down()
     }
 }
 
@@ -682,7 +695,7 @@ pub fn solve_tv(
     options: &Options,
     mut observer: Option<&mut Observer<'_>>,
 ) -> Result<Solution, Error> {
-    let settled = pdhg::plan(&defaults(options, weights.alpha, TV_RATIO), Weights::Tv(weights))?;
+    let settled = settle(options, Weights::Tv(weights), (weights.alpha, TV_RATIO), model.bits)?;
     let (tau, sigma) = pdhg::steps(settled.norm_squared, settled.step_ratio, settled.step_product)?;
     let gammas = channel_weights(model, weights.channel_weights.as_deref())?;
     let (shape, plane) = (model.shape, model.plane());
@@ -899,7 +912,7 @@ pub fn solve_tgv(
     options: &Options,
     mut observer: Option<&mut Observer<'_>>,
 ) -> Result<Solution, Error> {
-    let settled = pdhg::plan(&defaults(options, weights.alpha1, TGV_RATIO), Weights::Tgv(weights))?;
+    let settled = settle(options, Weights::Tgv(weights), (weights.alpha1, TGV_RATIO), model.bits)?;
     let (tau, sigma) = pdhg::steps(settled.norm_squared, settled.step_ratio, settled.step_product)?;
     let gammas = channel_weights(model, weights.channel_weights.as_deref())?;
     let (shape, plane) = (model.shape, model.plane());

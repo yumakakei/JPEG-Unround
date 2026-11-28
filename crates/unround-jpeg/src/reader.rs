@@ -415,6 +415,7 @@ impl<'a> Reading<'a> {
             components,
             icc_profile,
             exif_orientation: self.orientation,
+            adobe_transform: self.adobe,
             warnings: self.warnings.count,
             warning: self.warnings.first,
         })

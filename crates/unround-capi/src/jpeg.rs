@@ -129,8 +129,9 @@ pub struct JpegImage {
     pub exif_orientation: i32,
     /// The warnings of the reading.
     pub warnings: i32,
-    /// 0.
-    pub reserved: i32,
+    /// The transform flag of the first Adobe segment, 0 to 2, or -1 where there is
+    /// none: a file of four components with one holds the complements of its inks.
+    pub adobe_transform: i32,
     /// `num_components` of them.
     pub components: *mut JpegComponent,
     /// The ICC profile, or null.
@@ -153,7 +154,7 @@ impl JpegImage {
         max_v_samp_factor: 0,
         exif_orientation: 0,
         warnings: 0,
-        reserved: 0,
+        adobe_transform: -1,
         components: ptr::null_mut(),
         icc_profile: ptr::null_mut(),
         icc_profile_size: 0,
@@ -239,7 +240,7 @@ fn image_of(image: &Image) -> JpegImage {
         max_v_samp_factor: to_i32(image.max_v_samp_factor()),
         exif_orientation: to_i32(image.exif_orientation()),
         warnings: i32::try_from(image.warnings()).unwrap_or(i32::MAX),
-        reserved: 0,
+        adobe_transform: image.adobe_transform().map_or(-1, i32::from),
         components,
         icc_profile,
         icc_profile_size,

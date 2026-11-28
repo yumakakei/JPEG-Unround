@@ -396,7 +396,7 @@ fn the_tv_dual_value_is_never_above_the_primal_value() {
         };
         frames::project_vectors(&frame, &mut p, weights.alpha, true);
         let (primal, dual) =
-            frames::tv_values(&frame, &weights, &[c], &canvas, &p, frames::FREE_RADIUS).expect("the values");
+            frames::tv_values(&frame, &weights, &[c], &canvas, &p, frame.free_radius()).expect("the values");
         assert!(dual < primal);
     }
 }
@@ -423,7 +423,7 @@ fn the_tgv_dual_is_made_feasible_and_is_never_above_the_primal_value() {
         };
         frames::project_tensors(&frame, &mut r, weights.alpha0, true);
         let (primal, dual, theta) =
-            frames::tgv_values(&frame, &weights, &[c], &canvas, &w, &r, frames::FREE_RADIUS).expect("the values");
+            frames::tgv_values(&frame, &weights, &[c], &canvas, &w, &r, frame.free_radius()).expect("the values");
         assert!(0.0 < theta && theta <= 1.0);
         // The scaled divergence is within alpha1: its norms, computed within 4U of their size.
         let mut scaled = r.clone();

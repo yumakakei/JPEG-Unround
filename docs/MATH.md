@@ -16,7 +16,7 @@ Every value this document gives as a default, of the model, of the steps of the 
 
 ## Arithmetic
 
-What is rational is computed exactly, and is the same to the last bit in every implementation: the levels and the steps; the counts of 2.1 and the integers made of them ($`D`$ needs up to about 80 bits: Rust's 128-bit integers); the intervals without slack, $`(q - \tfrac12) Q`$, which binary64 holds exactly for levels and steps of 16 bits, and those of rounded samples (11); the coefficients of the series of 2.2, computed in rationals; the levels of samples of 8 and 16 bits (10); and, for pictures of integers, the sums and means of the metrics. A rational enters floating point once, rounded to the nearest double, but for the ends of the intervals of rounded samples, which are rounded inward (11). With a slack $`s`$, the ends are $`((q - \tfrac12) - s) Q`$ and $`((q + \tfrac12) + s) Q`$, with 1024 added to those of DC last (1.1); they are computed in floating point.
+What is rational is computed exactly, and is the same to the last bit in every implementation: the levels and the steps; the counts of 2.1 and the integers made of them ($`D`$ needs up to about 80 bits: Rust's 128-bit integers); the intervals without slack, $`(q - \tfrac12) Q`$, which binary64 holds exactly for levels and steps of 16 bits, and those of rounded samples (11); the coefficients of the series of 2.2, computed in rationals; the levels of samples of 8 and 16 bits (10); and, for pictures of integers, the sums and means of the metrics. A rational enters floating point once, rounded to the nearest double, but for the upper ends of the intervals of rounded samples, which are open: the greatest double below them is taken (11). With a slack $`s`$, the ends are $`((q - \tfrac12) - s) Q`$ and $`((q + \tfrac12) + s) Q`$, with the level shift $`\ell`$ added to those of DC last (1.1); they are computed in floating point.
 
 What needs floating point (the basis of the DCT, square roots, logarithms and exponentials, and the iterations) is computed in binary64 at least; binary32 is not used. A constant is the double nearest to its value, as the cosines of 1.1 are. The tests take their tolerances from bounds of rounding error, and check what holds exactly in exact arithmetic.
 
@@ -24,7 +24,7 @@ In floating point, speed comes first. Where the processor has a fused multiply�
 
 A sum of many terms, such as the values of a record (6), is taken in an order that depends only on the order of its terms. The terms of a row go to eight lanes, term $`8k + l`$ to lane $`l`$, each lane adding its terms one after another, the last terms of the row as one more eight padded with 0; then the lanes are added one after another. The sums of the rows are added in blocks of 128, one after another within a block, and the blocks in a tree. A term of a row of $`n`$ goes through at most $`\lceil n/8 \rceil + 7`$ additions, so that the rounding of the row's sum is at most $`\gamma_{\lceil n/8 \rceil + 7}`$ times the sum of the magnitudes of its terms, $`\gamma_m = m u / (1 - m u)`$ with $`u = 2^{-53}`$ (Higham, 3.1). The lanes are what the processor's vectors add at once.
 
-The result can be written in binary64, and is then the last iterate's canvas itself, cut to the picture, to the last bit: no operation stands between the computation and the file. The canvas holds the samples in their own units (0 to 255 for 8-bit files), not level-shifted (1.1) and not normalized, and the file is a TIFF with 64-bit IEEE floating-point samples. Output of 8 or 16 bits is made from it by an ordered dither, or rounded (10).
+The result can be written in binary64, and is then the last iterate's canvas itself, cut to the picture, to the last bit: no operation stands between the computation and the file. The canvas holds the samples in their own units, 0 to $`2^b - 1`$ for a file of $`b`$ bits (0 to 255 for 8-bit files, 0 to 4095 for 12-bit ones, 0 to 65535 for 16-bit PNG files), not level-shifted (1.1) and not normalized, and the file is a TIFF with 64-bit IEEE floating-point samples. The defaults of the model and of the solvers are stated for 8-bit samples; a file of other bits takes them scaled as their units say (4.1, 6.5), by $`\psi = (2^b - 1) / 255`$, so that a file whose samples and steps are $`\psi`$ times an 8-bit file's is reconstructed as $`\psi`$ times that file's result. Output of 8 or 16 bits is made from it by an ordered dither, or rounded (10).
 
 ## 1. What a JPEG file says about a component
 
@@ -34,7 +34,7 @@ The result can be written in binary64, and is then the last iterate's canvas its
 
 A component is decoded on its **canvas**: the whole blocks that its coefficients cover, $`H = 8\,B_y`$ rows of $`W = 8\,B_x`$ samples. The picture is the top-left $`h \times w`$ of it. The encoder filled the samples beyond the picture itself (libjpeg repeats the last row and column); here they are free variables, which the regularizer alone decides, and they are cut off at the end. The unknown is the canvas $`x \in \mathbb{R}^{H \times W}`$ of the samples themselves.
 
-JPEG transforms the samples level-shifted, $`D(x - 128)`$. The shift is constant over a block, and so moves only its DC coefficient, by exactly $`8 \times 128 = 1024`$ ($`C_{0,n} = \sqrt{1/8}`$). It is added to the DC interval and the DC centre below, which are exact rationals; the samples are never shifted, and the canvas is the result as it is.
+JPEG transforms the samples level-shifted by half their range, $`D(x - 2^{b-1})`$, where $`b`$ is the file's sample precision: 8 bits or 12, a shift of 128 or 2048. The shift is constant over a block, and so moves only its DC coefficient, by exactly $`\ell = 8 \cdot 2^{b-1}`$, 1024 or 16384 ($`C_{0,n} = \sqrt{1/8}`$). It is added to the DC interval and the DC centre below, which are exact rationals; the samples are never shifted, and the canvas is the result as it is.
 
 $`D`$ is the orthonormal two-dimensional DCT-II of every 8×8 block. Within a block, with $`C_{k,n} = \gamma_k \cos\bigl(\pi (2n+1) k / 16\bigr)`$, $`\gamma_0 = \sqrt{1/8}`$ and $`\gamma_k = \sqrt{2/8}`$ for $`k \gt 0`$,
 
@@ -55,8 +55,8 @@ The file holds, for every coefficient $`k`$ (a block and a frequency), an intege
 The coefficient of the level-shifted canvas lies within half a step of $`q_k Q_k`$. With a slack $`s \ge 0`$, in steps, the interval of coefficient $`k`$ of the canvas is
 
 ```math
-a_k = (q_k - \tfrac12 - s)\,Q_k + 1024\,[k \text{ is DC}], \qquad
-b_k = (q_k + \tfrac12 + s)\,Q_k + 1024\,[k \text{ is DC}],
+a_k = (q_k - \tfrac12 - s)\,Q_k + \ell\,[k \text{ is DC}], \qquad
+b_k = (q_k + \tfrac12 + s)\,Q_k + \ell\,[k \text{ is DC}],
 ```
 
 the level shift of 1.1 in the DC interval, and the **quantization constraint set** (QCS) is $`\mathcal{C} = \{x : a \le D x \le b\}`$. Because $`D`$ is orthogonal and the box is a product of intervals, the projection onto $`\mathcal{C}`$ is
@@ -67,13 +67,13 @@ P_{\mathcal{C}}(x) = D^\top \mathrm{clip}(D x, a, b).
 
 Every output of JPEG-Unround lies in $`\mathcal{C}`$: the coefficients of the floating-point result are within their intervals, to $`10^{-4} Q_k`$, checked in binary64. The slack is 0 unless it is asked for.
 
-A slack can have a cost (4.1): the widened interval stays hard, and a coefficient that leaves the file's own interval, $`[(q_k - \tfrac12) Q_k, (q_k + \tfrac12) Q_k]`$ with 1024 on DC, costs a price per step of the way. The result then leaves that interval only where the regularizer gains more than the price; it lies within the widened one, as with any slack. By default there is no cost.
+A slack can have a cost (4.1): the widened interval stays hard, and a coefficient that leaves the file's own interval, $`[(q_k - \tfrac12) Q_k, (q_k + \tfrac12) Q_k]`$ with $`\ell`$ on DC, costs a price per step of the way. The result then leaves that interval only where the regularizer gains more than the price; it lies within the widened one, as with any slack. By default there is no cost.
 
 Where the original lies (measured in `experiments/results/phase0.md`): a file of libjpeg's encoder has the original within its intervals, apart from the encoder's own rounding. The encoder rounds its YCbCr samples to 8 bits, and in a flat block that rounding moves every sample alike, so the DC coefficient can move by up to $`8 \times \tfrac12 = 4`$. mozjpeg's trellis quantization chooses levels up to about two steps from the nearest, and its overshoot deringing encodes white samples pushed beyond 255.
 
 ### 1.3 Several components on one canvas
 
-A file has one component (greyscale) or three: Y, Cb and Cr, or R, G and B where the file says so. Component $`c`$ has the sampling factors $`h_c`$ across and $`v_c`$ down, and $`h_{\max}`$ and $`v_{\max}`$ are the largest of them. Each of its samples stands for a cell of
+A file has one component (greyscale), three (Y, Cb and Cr, or R, G and B where the file says so) or four (C, M, Y and K, or Y, Cb, Cr and K, as 8 says). Component $`c`$ has the sampling factors $`h_c`$ across and $`v_c`$ down, and $`h_{\max}`$ and $`v_{\max}`$ are the largest of them. Each of its samples stands for a cell of
 
 ```math
 r_c^{\mathrm v} \times r_c^{\mathrm h} = \frac{v_{\max}}{v_c} \times \frac{h_{\max}}{h_c}
@@ -171,9 +171,9 @@ In floating point, too, every centre lies within its interval: $`|q| - \delta/Q`
 
 The MAP estimate under the same model would be the end of the interval nearest 0, which is worse in mean square: the centres are the conditional means.
 
-The DC coefficient does not follow a Laplace distribution. Its centre is the centre of its interval, $`q_0 Q_0 + 1024`$.
+The DC coefficient does not follow a Laplace distribution. Its centre is the centre of its interval, $`q_0 Q_0 + \ell`$.
 
-By default the data term (4.1) takes the middles of the intervals, $`q_k Q_k`$ (with 1024 added on DC), as its centres instead. They are exact, and their decoder is the plain one, without rounding.
+By default the data term (4.1) takes the middles of the intervals, $`q_k Q_k`$ (with $`\ell`$ added on DC), as its centres instead. They are exact, and their decoder is the plain one, without rounding.
 
 ### 2.3 The MMSE decoder
 
@@ -242,11 +242,11 @@ G(x) = \frac{\mu}{2} \sum_k \omega_k (c_k - \hat c_k)^2 + \iota_{[a, b]}(c),
 
 where $`\iota`$ is 0 on its set and $`+\infty`$ off it. $`G`$ is separable in the coefficients, and so are its proximal map and its conjugate.
 
-By default $`\mu`$ follows the quantization of the component, $`\mu = \mu_s \bar Q^{\,r}`$, where $`\bar Q`$ is the mean of its 64 steps, with $`\mu_s = 9`$ and $`r = 0.9`$; in the chroma of a file in YCbCr (Cb and Cr) the scale is $`\chi \mu_s`$, with $`\chi = 0.3`$. A $`\mu`$ that is given is taken as it is, in every component. By default, too, $`p = 2`$, $`\omega_{\mathrm{DC}} = 1`$ (DC weighted as AC), the centres are the middles of the intervals, there is no slack, and flat blocks weigh a tenth of the others (below).
+By default $`\mu`$ follows the quantization of the component, $`\mu = \mu_s \bar Q^{\,r}`$, where $`\bar Q`$ is the mean of its 64 steps, with $`\mu_s = 9`$ and $`r = 0.9`$; in the chroma of a file in YCbCr or YCCK (Cb and Cr, 8) the scale is $`\chi \mu_s`$, with $`\chi = 0.3`$. A $`\mu`$ that is given is taken as it is, in every component. Of a file of $`b`$ bits the rule takes the steps in the units of 8-bit samples and gives $`\mu`$ in the file's own, $`\psi^{\,p - 1} \mu_s (\bar Q / \psi)^r`$ with $`\psi = (2^b - 1) / 255`$ (Arithmetic), which is computed as $`\mu = \mu_s\, \psi^{\,p - 1 - r}\, \bar Q^{\,r}`$; of 8 bits $`\psi = 1`$ and the rule is the one above. The data term is then $`\psi`$ times that of an 8-bit file whose samples and steps are $`1 / \psi`$ of this one's, as TV and TGV are: each term of $`\omega_k (c_k - \hat c_k)^2`$ scales as $`\psi^{2 - p}`$. By default, too, $`p = 2`$, $`\omega_{\mathrm{DC}} = 1`$ (DC weighted as AC), the centres are the middles of the intervals, there is no slack, and flat blocks weigh a tenth of the others (below).
 
 These defaults gained most over the standard decoder on the tuning images (`experiments/results/phase2-weights.md`). The middles gained more than the MMSE centres but on the photographs at the quality 90; each file's best $`\mu`$ grows with the steps, about as $`9 \bar Q^{0.9}`$; DC weighted gained 0.02 to 0.36 dB, and the chroma's $`\mu`$ lowered up to 0.47 dB. With them TV gains, in the median by quality, 1.2 to 4.3 dB of the 8-bit PSNR over the standard decoder on the synthetic images and 0.5 to 1.5 dB on the photographs, where the former defaults ($`\mu = 10^{-3}`$, the MMSE centres, DC unweighted) gained 0.4 to 1.3 dB on the synthetic greyscale images and lost 0.5 to 0.9 dB on the photographs in grey. The SSIM prefers a smaller $`\mu`$ at low qualities.
 
-$`\bar Q`$ is exact (an integer sum over 64), and with $`r = 1`$ nothing more rounds but the products, $`(\chi \mu_s) \bar Q`$ in the chroma, in that order: $`\mu`$ then agrees between implementations to the last bit. With another power $`\bar Q^{\,r}`$ rounds as the platform's `pow` does, and $`\mu`$ may differ in its last bits.
+$`\bar Q`$ is exact (an integer sum over 64), and with $`r = 1`$ and $`p = 2`$, where the power of $`\psi`$ is 0 and the factor exactly 1, nothing more rounds but the products, $`(\chi \mu_s) \bar Q`$ in the chroma, in that order: $`\mu`$ then agrees between implementations to the last bit. With another power $`\bar Q^{\,r}`$, and of other bits than 8 $`\psi^{\,p - 1 - r}`$, rounds as the platform's `pow` does, and $`\mu`$ may differ in its last bits.
 
 **Flat blocks.** A block is flat where at most $`n_{\mathrm{flat}}`$ of its 63 AC levels are not 0, $`0 \le n_{\mathrm{flat}} \le 63`$ (by default $`n_{\mathrm{flat}} = 0`$, every AC level 0), and, where a bound $`d_{\mathrm{flat}}`$ is given (by default 1), its DC level differs from those of the blocks above, below, left and right of it in its component by at most $`d_{\mathrm{flat}}`$. The weights of a flat block's coefficients, DC among them, are $`\varphi \ge 0`$ times those above: with $`\varphi_b = \varphi`$ in a flat block $`b`$ and 1 in the others, coefficient $`k`$ of block $`b`$ weighs
 
@@ -397,7 +397,7 @@ with $`\mathcal{L}(z, y) = \langle K z, y \rangle + G(z) - F^\ast(y)`$. The boun
 
 the ratio is that of squared distances, of the primal start from the solution (in grey levels, and grey levels per sample for $`w`$) over the dual one's (in units of $`\alpha`$). Neither is known before solving, and the bound is far from tight: on the tuning images, under the former data term (6.5), $`\kappa^\ast`$ taken from the last points of long runs was 2 to 540 for TV and 150 to 2900 for TGV, while the ratios that brought the gap down fastest were 10 to 30 for TV and 3 to 10 for TGV; under that of 4.1 they are 3 to 10 for both, the smaller for the smaller gaps. The default ratio (6.5) is the one measured to stop soonest.
 
-**Start.** By default $`x`$ is the decoder of the data term's centres (2.3; the plain decoder with the middles; with several components, $`\nu_c^{-1} A_c^\top \hat c_c`$ for each, the inverse DCT of its centres repeated over its cells, and 128 beyond its blocks), $`w = \nabla x`$, and the dual variables are 0. Any start can be given instead: its coefficients are clipped to their intervals, and its $`p`$ and $`r`$ projected onto their balls. (Starting $`w`$ at 0 puts it 3 to 10 times nearer the solution's $`w`$, which is small across the jumps of the picture, and divides the bound's $`\kappa^\ast`$ by 10 to 100. On two tuning files the gap then fell no faster with the ratios 300 to 3000, and with the default ratio 3 at most 15 per cent sooner on one file and no sooner on the other.)
+**Start.** By default $`x`$ is the decoder of the data term's centres (2.3; the plain decoder with the middles; with several components, $`\nu_c^{-1} A_c^\top \hat c_c`$ for each, the inverse DCT of its centres repeated over its cells, and $`2^{b-1}`$ beyond its blocks, 128 of 8 bits), $`w = \nabla x`$, and the dual variables are 0. Any start can be given instead: its coefficients are clipped to their intervals, and its $`p`$ and $`r`$ projected onto their balls. (Starting $`w`$ at 0 puts it 3 to 10 times nearer the solution's $`w`$, which is small across the jumps of the picture, and divides the bound's $`\kappa^\ast`$ by 10 to 100. On two tuning files the gap then fell no faster with the ratios 300 to 3000, and with the default ratio 3 at most 15 per cent sooner on one file and no sooner on the other.)
 
 Every $`\tilde x`$ is an output of $`\mathrm{prox}_{\tau G}`$, and so lies in $`\mathcal{C}`$, and every $`\tilde p`$ (and $`\tilde r`$) in its ball. With $`\rho \gt 1`$ the relaxed $`x`$ and $`p`$ need not: what is recorded, what the gap is taken at, and the result are therefore the tilde points. The coefficients $`\zeta`$ of the last $`\tilde x`$ are kept: the result is $`D^\top \zeta`$, whose coefficients are $`\zeta`$ to rounding error.
 
@@ -501,7 +501,7 @@ These were chosen again when flat blocks came to weigh a tenth of the others by 
 
 The defaults before those, chosen with an earlier data term ($`\mu = 10^{-3}`$, the MMSE centres, DC unweighted) on the synthetic greyscale images (`experiments/results/phase2-solver.md`), were $`\tau / \sigma = 30`$, $`\rho = 1.9`$, $`2 \cdot 10^{-4}`$ and 20000 iterations for TV, and 10, 1.9, $`10^{-2}`$ and 10000 for TGV, which met no tolerance that its longer runs told.
 
-These are for $`\alpha = 1`$ (for TGV $`\alpha_1 = 1`$, with $`\alpha_0 = 2 \alpha_1`$). The dual variables are in units of $`\alpha`$ and the objective scales with it, so with another weight the ratio is divided by $`\alpha^2`$ and the tolerance multiplied by $`\alpha`$, unless that scaling is turned off. Neither applies to a ratio or a tolerance that is given.
+These are for $`\alpha = 1`$ (for TGV $`\alpha_1 = 1`$, with $`\alpha_0 = 2 \alpha_1`$). The dual variables are in units of $`\alpha`$ and the objective scales with it, so with another weight the ratio is divided by $`\alpha^2`$ and the tolerance multiplied by $`\alpha`$, unless that scaling is turned off. They are for samples of 8 bits, too. The primal variables are in the units of the samples, the ratio is that of squared distances of the primal over the dual (5), and the objective, its gap and the partial gap of TGV scale with the samples: of a file of $`b`$ bits, with $`\psi = (2^b - 1) / 255`$, the ratio is multiplied by $`\psi^2`$ and the tolerances by $`\psi`$, with the weight's scaling by $`\psi^2 / \alpha^2`$ and $`\psi \alpha`$, and that scaling is turned off with it. Neither applies to a ratio or a tolerance that is given.
 
 ### 6.6 Several components: free samples
 
@@ -511,7 +511,7 @@ With free samples (1.3), $`G^\ast`$ is $`+\infty`$ off the range of $`A^\top`$ (
 B_R = \bigl\{x : |(x_c - \Pi_c x_c - m_c)_{i,j}| \le R \text{ for every } c, i, j\bigr\},
 ```
 
-where $`m_c`$ is 128 beyond the blocks of component $`c`$ and 0 within them: every deviation from the mean of a cell is at most $`R`$, and every sample beyond the blocks within $`R`$ of 128. With $`\zeta_c = \xi_c - \Pi_c \xi_c`$,
+where $`m_c`$ is $`2^{b-1}`$ beyond the blocks of component $`c`$ (128 of 8 bits) and 0 within them: every deviation from the mean of a cell is at most $`R`$, and every sample beyond the blocks within $`R`$ of $`2^{b-1}`$. With $`\zeta_c = \xi_c - \Pi_c \xi_c`$,
 
 ```math
 \langle \xi_c, x_c \rangle = \langle \Pi_c \xi_c, \Pi_c x_c \rangle
@@ -527,7 +527,7 @@ $`G_c`$ depends on $`\Pi_c x_c`$ alone, and the first part gives $`g_c^\ast(\nu_
 
 is at least $`P(x) - P^\ast`$ when a solution lies in $`B_R`$. For TV, $`\xi_c = \gamma_c\, \mathrm{div}\, p_c`$. For TGV, $`\xi`$ is that of the feasible dual of 6.2, $`\xi_c = -\gamma_c\, \mathrm{div}\, \mathrm{div}_2 \tilde r_c`$, with $`\theta`$ taken over the norm of 4.4; the partial gap of 6.3 takes $`\xi_c = \gamma_c\, \mathrm{div}\, p_c`$ instead, and adds $`\varrho \sum_c \gamma_c \|p_c + \mathrm{div}_2 r_c\|_{2,1}`$ for $`|(w_c)_{i,j}| \le \varrho`$. At a saddle point, $`-K^\top y^\ast`$ lies in $`\partial G(x^\ast)`$, which is in the range of $`A^\top`$: $`\zeta = 0`$, and the gap is 0 whatever $`R`$ is. Where nothing is free, $`\zeta = 0`$, and this is the gap of 6.1 and 6.2.
 
-$`R`$ is 255 by default. A solution whose samples lie within $`[0, 255]`$ is in $`B_{255}`$: its deviations within cells are at most $`255 (1 - 1/n_c)`$, and its samples beyond the blocks within 128 of 128. Nothing keeps the solution within $`[0, 255]`$, and the gap bounds the distance from the least value only as far as it does.
+$`R`$ is $`2^b - 1`$ by default, 255 of 8 bits. A solution whose samples lie within $`[0, 2^b - 1]`$ is in $`B_R`$ with that $`R`$: its deviations within cells are at most $`R (1 - 1/n_c)`$, and its samples beyond the blocks within $`2^{b-1}`$ of $`2^{b-1}`$. Nothing keeps the solution within $`[0, 2^b - 1]`$, and the gap bounds the distance from the least value only as far as it does.
 
 ## 7. A subgradient method of jpeg2png's kind
 
@@ -553,18 +553,18 @@ Nor is its direction continuous. Where $`\nabla y = 0`$ the term of the total va
 
 *Implemented in `colour`.*
 
-A file in YCbCr is solved in YCbCr (4.4), and its result is the RGB that the conversion of JFIF (ITU-T T.871) gives of the solution. With $`K_R = 0.299`$, $`K_B = 0.114`$ and $`K_G = 1 - K_R - K_B = 0.587`$, the YCbCr of JFIF is
+A file in YCbCr is solved in YCbCr (4.4), and its result is the RGB that the conversion of JFIF (ITU-T T.871) gives of the solution. With $`K_R = 0.299`$, $`K_B = 0.114`$ and $`K_G = 1 - K_R - K_B = 0.587`$, the YCbCr of JFIF is, the chroma centred on $`2^{b-1}`$ (128 of 8 bits, as T.871 has it, and 2048 of 12, as libjpeg has it),
 
 ```math
-Y = K_R R + K_G G + K_B B, \qquad C_B = 128 + \frac{B - Y}{2 (1 - K_B)}, \qquad
-C_R = 128 + \frac{R - Y}{2 (1 - K_R)},
+Y = K_R R + K_G G + K_B B, \qquad C_B = 2^{b-1} + \frac{B - Y}{2 (1 - K_B)}, \qquad
+C_R = 2^{b-1} + \frac{R - Y}{2 (1 - K_R)},
 ```
 
 and its exact inverse is
 
 ```math
-R = Y + \tfrac{701}{500} (C_R - 128), \qquad B = Y + \tfrac{443}{250} (C_B - 128), \qquad
-G = Y - \tfrac{25251}{73375} (C_B - 128) - \tfrac{209599}{293500} (C_R - 128),
+R = Y + \tfrac{701}{500} (C_R - 2^{b-1}), \qquad B = Y + \tfrac{443}{250} (C_B - 2^{b-1}), \qquad
+G = Y - \tfrac{25251}{73375} (C_B - 2^{b-1}) - \tfrac{209599}{293500} (C_R - 2^{b-1}),
 ```
 
 the rationals being $`2 (1 - K_R) = 1.402`$, $`2 (1 - K_B) = 1.772`$, $`2 K_B (1 - K_B) / K_G`$ and $`2 K_R (1 - K_R) / K_G`$. T.871 gives the last two to six digits, 0.344136 and 0.714136. Those are off by $`2.9 \cdot 10^{-7}`$, which moves $`G`$ by up to $`7 \cdot 10^{-5}`$, and the DC coefficient of a block converted back by up to $`3 \cdot 10^{-4}`$: more than $`10^{-4} Q`$ where $`Q \le 3`$. The rationals, rounded to the nearest doubles, leave only rounding.
@@ -572,17 +572,19 @@ the rationals being $`2 (1 - K_R) = 1.402`$, $`2 (1 - K_B) = 1.772`$, $`2 K_B (1
 **The result.** It is computed in binary64, in the order
 
 ```math
-R = Y + c_R (C_R - 128), \qquad B = Y + c_B (C_B - 128), \qquad
-G = \bigl(Y - c_{GB} (C_B - 128)\bigr) - c_{GR} (C_R - 128),
+R = Y + c_R (C_R - 2^{b-1}), \qquad B = Y + c_B (C_B - 2^{b-1}), \qquad
+G = \bigl(Y - c_{GB} (C_B - 2^{b-1})\bigr) - c_{GR} (C_R - 2^{b-1}),
 ```
 
 where $`c_R`$, $`c_B`$, $`c_{GB}`$ and $`c_{GR}`$ are the doubles nearest to the four rationals, from the solution's canvas cut to the picture. Each product may be fused with the sum or difference that takes it (Arithmetic). The result is these values themselves: it is neither rounded nor clamped, and a file of binary64 samples holds them to the last bit. Output of 8 or 16 bits dithers them, or rounds them to the nearest, halves away from 0, and clamps them (10). The YCbCr of the solution can be written instead, in binary64: the canvas itself, cut to the picture.
 
-libjpeg's decoder clamps Y, Cb and Cr to 0–255 before it converts them; here nothing is clamped before the conversion, and 8-bit output clamps the RGB alone. Where a sample of Y overshoots 255 and its chroma is not neutral, the two differ by more than rounding.
+libjpeg's decoder clamps Y, Cb and Cr to 0 to $`2^b - 1`$ before it converts them; here nothing is clamped before the conversion, and 8- or 16-bit output clamps the RGB alone. Where a sample of Y overshoots $`2^b - 1`$ and its chroma is not neutral, the two differ by more than rounding.
 
 A file in RGB (Adobe's, without a transform) is solved in R, G and B, and its result is the canvas itself.
 
-**Going back.** In the same way, the YCbCr of an RGB picture is $`Y = (k_R R + k_G G) + k_B B`$, $`C_B = 128 + k_{CB} (B - Y)`$ and $`C_R = 128 + k_{CR} (R - Y)`$, with the doubles nearest to $`K_R`$, $`K_G`$, $`K_B`$, $`1 / 1.772 = 250 / 443`$ and $`1 / 1.402 = 500 / 701`$. The RGB result converted back is the solution to within rounding, and its coefficients are within their intervals to within rounding (the tests bound both).
+**Four components.** A file of four components is in CMYK, or in YCCK where Adobe's marker gives the transform 2: the Y, Cb and Cr of the complements of C, M and Y, and K. A file with Adobe's marker holds the complements of the inks, $`2^b - 1`$ less each, as Adobe's applications write them, 0 for full ink; a file of four components without it holds the inks themselves. A file in CMYK is solved in its four components, as one in RGB is, and a file in YCCK in Y, Cb, Cr and K, with Cb and Cr weighted as the chroma of YCbCr (4.1). The result is the inks. Of CMYK it is the canvas, each sample $`x`$ taken as $`(2^b - 1) - x`$ where Adobe's marker is; of YCCK, C, M and Y are the R, G and B that the conversion above gives of the solution's Y, Cb and Cr, the complements of the complements, and K is $`(2^b - 1) - x`$ of the solution's K. Each complement rounds once in binary64, and the result is these values themselves. It is written as a TIFF of separated inks with the file's ICC profile, and not as PNG or PNM, which hold no inks: what colour the inks make is the profile's to say.
+
+**Going back.** In the same way, the YCbCr of an RGB picture is $`Y = (k_R R + k_G G) + k_B B`$, $`C_B = 2^{b-1} + k_{CB} (B - Y)`$ and $`C_R = 2^{b-1} + k_{CR} (R - Y)`$, with the doubles nearest to $`K_R`$, $`K_G`$, $`K_B`$, $`1 / 1.772 = 250 / 443`$ and $`1 / 1.402 = 500 / 701`$. The RGB result converted back is the solution to within rounding, and its coefficients are within their intervals to within rounding (the tests bound both).
 
 ## 9. Agreement between implementations
 
@@ -696,7 +698,7 @@ The subgradient method divides by the norms of the gradient and of its direction
 
 *Implemented in `output`; the matrix in `blue_noise`, which `scripts/blue_noise.py` writes.*
 
-A file of integer samples holds levels $`n`$ from 0 to $`T`$. Of 8 bits, $`T = 255`$ and the level of a sample $`x`$ is that of $`y = x`$; of 16 bits, $`T = 65535`$ and $`y = 257 x`$, so that 255 is $`T`$ in both. The product is taken exactly: it needs up to 62 bits, and is held as its rounding $`\hat y`$ and the error of that rounding, $`e = \mathrm{fma}(257, x, -\hat y)`$, which is exact, so that $`y = \hat y + e`$ ($`e = 0`$ of 8 bits). Either way the binary64 result loses what lies between the levels. By default that loss is dithered: each sample goes to the level below or the level above, in proportions that keep the mean, so that a smooth gradient keeps its slope between the levels instead of breaking into bands, and what is lost becomes a fine-grained noise.
+A file of integer samples holds levels $`n`$ from 0 to $`T`$, 255 of 8 bits and 65535 of 16. A sample $`x`$ of a canvas of $`b`$ bits, whose samples range from 0 to $`2^b - 1`$ (Arithmetic), has the level of $`y = \Lambda x`$, $`\Lambda = T / (2^b - 1)`$, so that the top of the one range is the top of the other: $`y = x`$ where the bits are the same, $`257 x`$ from 8 bits to 16, $`x / 257`$ from 16 to 8, and $`17 x / 273`$ and $`4369 x / 273`$ from 12 to 8 and to 16. In lowest terms $`\Lambda = \Lambda_n / \Lambda_d`$, with coprime integers $`\Lambda_n`$ and $`\Lambda_d`$. Either way the binary64 result loses what lies between the levels. By default that loss is dithered: each sample goes to the level below or the level above, in proportions that keep the mean, so that a smooth gradient keeps its slope between the levels instead of breaking into bands, and what is lost becomes a fine-grained noise.
 
 **Rounding.** Without a dither, $`n = \mathrm{clamp}(\mathrm{round}(y), 0, T)`$, halves rounded away from 0.
 
@@ -708,7 +710,7 @@ n = \mathrm{clamp}\bigl(\lfloor y \rfloor + [\, y - \lfloor y \rfloor \ge 1 - t 
 
 $`\lfloor y \rfloor`$, or the level above where the fraction reaches $`1 - t`$.
 
-**Exactly.** Both are computed exactly from $`\hat y`$ and $`e`$. The halves $`k + \tfrac12`$ and the places $`k + 1 - t`$ where the dither goes up are doubles (the thresholds below have 13 bits), and $`\hat y`$, the double nearest to $`y`$, lies on the same side of each as $`y`$ does, unless it is that double itself, where the sign of $`e`$ tells: $`\mathrm{round}(y)`$ is $`\mathrm{round}(\hat y)`$, but $`k + [e \ge 0]`$ where $`\hat y = k + \tfrac12`$; and with $`\hat f = \hat y - \lfloor \hat y \rfloor`$, the level above is taken where $`\hat f \gt 1 - t`$, and where $`\hat f = 1 - t`$ if $`e \ge 0`$. (Where $`\hat y`$ is an integer and $`e \lt 0`$, $`y`$ lies just below it, and goes up to it.) For $`\hat y \ge 1`$, $`\hat y / 2 \le \lfloor \hat y \rfloor \le \hat y`$, and $`\hat f`$ is exact (Sterbenz); for $`0 \le \hat y \lt 1`$ it is $`\hat y`$; for $`\hat y \lt 0`$ either level clamps to 0; and $`1 - t`$ is exact too. Every implementation therefore makes the same level of the same sample; the levels of two implementations differ only where their samples do, as the samples' last bits may (Arithmetic). A constant $`y`$ of fraction $`f`$ goes to the level above at $`\lfloor 4096 f + \tfrac12 \rfloor`$ of the matrix's 4096 thresholds, so that the mean of its levels over the matrix is within $`1/8192`$ of $`y`$.
+**Exactly.** Both are computed exactly. The product $`\Lambda_n x`$ is held as its rounding $`\hat p`$ and the error of that rounding, $`e = \mathrm{fma}(\Lambda_n, x, -\hat p)`$, which is exact, so that $`\Lambda_n x = \hat p + e`$ ($`e = 0`$ where $`\Lambda_n = 1`$). A sample below 0 has the level 0, and one at or above $`(T + 1) / \Lambda`$ the level $`T`$. Otherwise the level is decided by comparing $`\Lambda_n x`$ with $`\Lambda_d`$ times the places where the level changes: $`k + \tfrac12`$ without a dither and $`k + 1 - t`$ with one, where it goes up from $`k = \lfloor y \rfloor`$, and $`k`$ and $`k + 1`$ themselves, which find $`k`$ from $`\lfloor \hat p / \Lambda_d \rfloor`$ whichever way the division rounds. Those products are doubles: $`\Lambda_d \le 65535`$, $`k \le T`$ and the thresholds below have 13 bits, so that they have at most 46 bits. $`\Lambda_n x`$ lies on the same side of a double $`c`$ as $`\hat p`$ does, unless $`\hat p = c`$, where the sign of $`e`$ tells. Rounding takes $`k + 1`$ where $`\Lambda_n x \ge \Lambda_d (k + \tfrac12)`$, and the dither where $`\Lambda_n x \ge \Lambda_d (k + 1 - t)`$. Every implementation therefore makes the same level of the same sample; the levels of two implementations differ only where their samples do, as the samples' last bits may (Arithmetic). A constant $`y`$ of fraction $`f`$ goes to the level above at $`\lfloor 4096 f + \tfrac12 \rfloor`$ of the matrix's 4096 thresholds, so that the mean of its levels over the matrix is within $`1/8192`$ of $`y`$.
 
 **The thresholds.** Sample $`c`$ of pixel $`(i, j)`$ of the file, row $`i`$ and column $`j`$ of the picture as it is written (after its orientation), takes
 
@@ -732,26 +734,36 @@ PNG and PNM samples are dithered by default, the channels apart (docs/CLI.md). T
 
 *Implemented in `samples`.*
 
-A picture whose samples were rounded to levels, as an 8-bit PNG file's are, shows bands where it is smooth: each level stands for every value within half a level of it. The same reconstruction applies, with the intervals of the samples themselves in place of those of DCT coefficients: of the pictures whose samples lie within their intervals, the one that TV or TGV finds most natural. Its samples round back to the file's.
+A picture whose samples were rounded to levels, as an 8-bit PNG file's are, shows bands where it is smooth: each level stands for every value within half a level of it. The same reconstruction applies, with the intervals of the samples themselves in place of those of DCT coefficients: of the pictures whose samples lie within their intervals, the one that TV or TGV finds most natural. Its samples round back to the file's. A lossless JPEG file's samples are integers too, rounded as a PNG file's are, and are reconstructed alike.
 
-**The intervals.** A file of $`b`$ bits holds levels $`v`$ from 0 to $`2^b - 1`$, and a level stands for $`v s`$ on the scale of 0 to 255, $`s = 255 / (2^b - 1)`$ (1 for 8 bits). A level is what rounding made of the values from half a level below it, which round up to it, to half a level above it, which round up to the next (halves away from 0, as 10 rounds). Sample $`k`$, of channel $`c`$ at pixel $`(i, j)`$, lies within the half-open interval
+**The intervals.** A file of $`b`$ bits holds levels $`v`$ from 0 to $`2^b - 1`$, in the canvas's own units (Arithmetic), and a level stands for the values from half a level below it, which round up to it, to half a level above it, which round up to the next (halves away from 0, as 10 rounds). Sample $`k`$, of channel $`c`$ at pixel $`(i, j)`$, lies within the half-open interval
 
 ```math
-\max\bigl(0,\ (v_k - \tfrac12)\, s\bigr) \le x_k < (v_k + \tfrac12)\, s,
+\max\bigl(0,\ v_k - \tfrac12\bigr) \le x_k \lt v_k + \tfrac12,
 ```
 
-and at the last level, whose upper end lies beyond 255, within its lower end and 255, both taken: the picture that was rounded lay within 0 to 255. The ends are rationals, computed exactly, and the model takes the doubles within the interval: the closed interval $`[a_k, b_k]`$ of the lower end rounded up, to the least double at or above it, and the upper end rounded down, to the greatest double below it (255 at the last level). Of 1, 2, 4 and 8 bits, $`s`$ is an integer and both ends are doubles, so that $`a_k`$ is the lower end and $`b_k`$ the double just below the upper one; of 16 bits neither end is a double. Rounded to its own bits without a dither, the result of a file of 8 or 16 bits therefore gives back the file's levels (Output, below).
+and at the last level, whose upper end lies beyond $`2^b - 1`$, within its lower end and $`2^b - 1`$, both taken: the picture that was rounded lay within 0 to $`2^b - 1`$.
+
+A lossless JPEG file (T.81 H) of $`b`$ bits with the point transform $`P_t`$ holds its encoder's integer samples less their $`P_t`$ lowest bits, $`\lfloor q / 2^{P_t} \rfloor`$ of a sample $`q`$, and its decoder gives back $`u = 2^{P_t} \lfloor q / 2^{P_t} \rfloor`$. A level $`u`$ therefore stands for the integers $`u`$ to $`u + 2^{P_t} - 1`$, and each of those for the values that round to it:
+
+```math
+\max\bigl(0,\ u_k - \tfrac12\bigr) \le x_k \lt u_k + 2^{P_t} - \tfrac12,
+```
+
+and at the last level up to $`2^b - 1`$, both taken. Without a point transform, $`P_t = 0`$, this is the interval of a PNG file's level: a lossless file holds its integers exactly, but they are integers, rounded from the picture as a PNG file's are. A lossless file whose components differ in their sampling factors is refused: it does not say how its encoder made the smaller components of the larger.
+
+The ends are exact in binary64, and the model takes the doubles within the interval: the closed interval $`[a_k, b_k]`$ of the lower end and the greatest double below the upper one, or $`2^b - 1`$ at the last level. Rounded to its own bits without a dither, the result of a PNG file or of a lossless file without a point transform, of 8 or 16 bits, therefore gives back the file's levels (Output, below).
 
 A slack $`\varsigma \gt 0`$, in levels (0 by default), widens each interval beyond what rounds to its level, to the closed interval of
 
 ```math
-a_k = \max\bigl(0,\ ((v_k - \tfrac12) - \varsigma)\, s\bigr), \qquad
-b_k = \min\bigl(255,\ ((v_k + \tfrac12) + \varsigma)\, s\bigr),
+a_k = \max\bigl(0,\ (v_k - \tfrac12) - \varsigma\bigr), \qquad
+b_k = \min\bigl(2^b - 1,\ (v_k + \tfrac12) + \varsigma\bigr),
 ```
 
-computed in floating point, with $`s`$ the double nearest to it, as the ends of coefficients with a slack are (Arithmetic). The centre of a level, $`v s`$, is the double nearest to it. The channels are the file's as they are -- grey, or R, G and B -- and are not converted; a file's alpha, where it has one, is a picture of its own (below).
+of a lossless file with $`u_k - \tfrac12`$ and $`u_k + 2^{P_t} - \tfrac12`$ in their places, computed in floating point, as the ends of coefficients with a slack are (Arithmetic). The centre of a level is $`v_k`$, and of a lossless file's $`u_k + (2^{P_t} - 1) / 2`$, the middle of its integers; both are exact. The channels are the file's as they are -- of a PNG file grey, or R, G and B -- and are not converted; those of a lossless JPEG file are its components, and the result of a file in YCbCr, CMYK or YCCK is made of them as 8 says. A file's alpha, where it has one, is a picture of its own (below).
 
-**The model.** The unknown is the picture itself, $`x \in \mathbb{R}^{C \times H \times W}`$, on a canvas of the picture's size: nothing is free. With the centres $`\hat c_k = v_k s`$ and a weight $`\mu \ge 0`$ of the data term,
+**The model.** The unknown is the picture itself, $`x \in \mathbb{R}^{C \times H \times W}`$, on a canvas of the picture's size: nothing is free. With the centres $`\hat c_k`$ above and a weight $`\mu \ge 0`$ of the data term,
 
 ```math
 G(x) = \frac{\mu}{2} \sum_k (x_k - \hat c_k)^2 + \iota_{[a, b]}(x),
@@ -767,19 +779,19 @@ and $`g_k^\ast(s) = s c^\ast - \frac{\mu}{2} (c^\ast - \hat c_k)^2`$ with $`c^\a
 
 **The solvers.** The method of 5, with the steps, the relaxation and the defaults of 5 and 6.5, and the same records and stops (6.4): every value is computed on the picture in its natural layout, row by row, channel after channel. The start is the centres, $`x^0 = \hat c`$, with $`w^0 = \nabla x^0`$ and the dual variables 0, as in 5. The gap of TV is that of 6.1; that of TGV the feasible dual of 6.2, with $`\xi_c = -\gamma_c\, \mathrm{div}\, \mathrm{div}_2 \tilde r_c`$, and its partial gap that of 6.3. Nothing is free, so no gap is partial over a box of free samples (6.6). Each value is summed as the records of 5.1 are: each row's terms in lanes, the rows' sums in a sum of a fixed order, channel after channel. The defaults of the steps are those of 6.5, which were chosen on JPEG files, but for TGV's ratio, below.
 
-**When the solvers stop.** By default at a gap per sample of $`10^{-4}`$, times $`\alpha`$ of TV or $`\alpha_1`$ of TGV as in 6.5, within 10000 iterations: half of TV's tolerance on JPEG files and a twentieth of TGV's. The intervals of a smooth picture's samples are narrow and its bands wide; within a dim gradient's, tens of samples wide, the methods smooth slowly, and a stop at JPEG's tolerance leaves much of the work undone. On synthetic pictures of 8 bits (`experiments/rounded_stops.py`, `experiments/results/rounded-stops.md`), reconstructed by TGV at the ratio of the steps of JPEG files, 3, a gap per sample of $`5 \cdot 10^{-3}`$, TGV's tolerance on JPEG files when they were measured, stopped the dim ones a median RMS of 0.045 levels from a run of 20000 iterations, at an RMS error against the pictures drawn 0.012 above that run's; $`10^{-4}`$ stopped them a median of 0.004 levels from it (at most 0.008), each within 0.001 of its error, after a median of 2200 iterations (at most 3410), and the lively ones after 605. A stop by the gap relative to the primal value came as close to the long run only later: at $`10^{-3}`$ of it, the dim pictures stopped 0.003 levels from it after a median of 3035 iterations.
+**When the solvers stop.** By default at a gap per sample of $`10^{-4}`$, times $`\alpha`$ of TV or $`\alpha_1`$ of TGV and $`\psi`$ as in 6.5, within 10000 iterations: half of TV's tolerance on JPEG files and a twentieth of TGV's. The intervals of a smooth picture's samples are narrow and its bands wide; within a dim gradient's, tens of samples wide, the methods smooth slowly, and a stop at JPEG's tolerance leaves much of the work undone. On synthetic pictures of 8 bits (`experiments/rounded_stops.py`, `experiments/results/rounded-stops.md`), reconstructed by TGV at the ratio of the steps of JPEG files, 3, a gap per sample of $`5 \cdot 10^{-3}`$, TGV's tolerance on JPEG files when they were measured, stopped the dim ones a median RMS of 0.045 levels from a run of 20000 iterations, at an RMS error against the pictures drawn 0.012 above that run's; $`10^{-4}`$ stopped them a median of 0.004 levels from it (at most 0.008), each within 0.001 of its error, after a median of 2200 iterations (at most 3410), and the lively ones after 605. A stop by the gap relative to the primal value came as close to the long run only later: at $`10^{-3}`$ of it, the dim pictures stopped 0.003 levels from it after a median of 3035 iterations.
 
-**TGV's ratio of the steps.** By default $`\tau / \sigma = 0.3 / \alpha_1^2`$, a tenth of the ratio on JPEG files; TV's is that of 6.5. Within the narrow intervals of the samples the primal steps move little, and it is the dual steps that carry the smoothing across a band. On the same pictures, stopped at the default gap (`experiments/rounded_ratios.py`, `experiments/results/rounded-ratios.md`), the dim ones took a median of 2200 iterations at the ratio of JPEG files, 3, 1620 at 1, 1165 at 0.3 and 890 at 0.1, and the lively ones 605, 540, 500 and 500; at each of these ratios the median error against the pictures drawn was within 0.0001 of the long run's. At 0.3 no picture stopped further than 0.004 levels from the long run (at 3, 0.008); at 0.1 a lively one stopped 0.005 from it, and 0.1 is the end of the ratios measured.
+**TGV's ratio of the steps.** By default $`\tau / \sigma = 0.3\, \psi^2 / \alpha_1^2`$, a tenth of the ratio on JPEG files; TV's is that of 6.5. Within the narrow intervals of the samples the primal steps move little, and it is the dual steps that carry the smoothing across a band. On the same pictures, stopped at the default gap (`experiments/rounded_ratios.py`, `experiments/results/rounded-ratios.md`), the dim ones took a median of 2200 iterations at the ratio of JPEG files, 3, 1620 at 1, 1165 at 0.3 and 890 at 0.1, and the lively ones 605, 540, 500 and 500; at each of these ratios the median error against the pictures drawn was within 0.0001 of the long run's. At 0.3 no picture stopped further than 0.004 levels from the long run (at 3, 0.008); at 0.1 a lively one stopped 0.005 from it, and 0.1 is the end of the ratios measured.
 
 **Alpha.** Where the file has an alpha channel, it is rounded as the colours are and is reconstructed alike, within its own intervals, as a picture of one channel with the same method and weights; the colours are reconstructed apart from it. The colours are not premultiplied: PNG's are not.
 
-**Output.** The result is the picture itself: binary64 samples, to the last bit, or 8 and 16 bits as 10 makes them. Without slack, a file of 8 or 16 bits rounded to its own bits without a dither gives back its levels: each sample lies within its interval, which holds the doubles whose level (10, of the exact product $`257 x`$ of 16 bits) is the file's. It is the dither, or more bits than the file's, that shows what lies between the levels.
+**Output.** The result is the picture itself: binary64 samples, to the last bit, or 8 and 16 bits as 10 makes them. Without slack, a PNG file of 8 or 16 bits, or a lossless file of 8 or 16 bits without a point transform, rounded to its own bits without a dither gives back its levels: each sample lies within its interval, which holds the doubles whose level (10) is the file's. It is the dither, or more bits than the file's, that shows what lies between the levels.
 
 ## 12. A picture made elsewhere
 
 *Implemented in `picture`.*
 
-A picture of a file's size, made by another decoder, say, is measured against the file's intervals, and projected onto them. Its canvas is made as an encoder makes the file's: of a file in YCbCr, the Y, Cb and Cr of JFIF's conversion of its RGB (8); of a greyscale or RGB file, its own channels. Each channel is extended over the canvas's whole MCUs by repeating its last column and then its last row, as an encoder pads a picture, and the picture is taken as the file stores it, before its EXIF orientation.
+A picture of a file's size, made by another decoder, say, is measured against the file's intervals, and projected onto them. Its samples are in the file's units, 0 to $`2^b - 1`$, and its canvas is made as an encoder makes the file's: of a file in YCbCr, the Y, Cb and Cr of JFIF's conversion of its RGB (8); of a greyscale or RGB file, its own channels; of a file in CMYK, its inks, each complemented where Adobe's marker is; of a file in YCCK, the Y, Cb and Cr of JFIF's conversion of its C, M and Y, and its K complemented. Each channel is extended over the canvas's whole MCUs by repeating its last column and then its last row, as an encoder pads a picture, and the picture is taken as the file stores it, before its EXIF orientation.
 
 **Its excess.** With the canvas $`x`$, coefficient $`k`$ of a component lies
 
@@ -790,6 +802,8 @@ e_k = \frac{\max\bigl(0,\ a_k - (A x)_k,\ (A x)_k - b_k\bigr)}{Q_k}
 steps outside its interval (1.2, with the settings' slack), 0 within it, where $`A x`$ is the DCT of the means of $`x`$'s cells over the component's blocks (1.3, 4.4). Where every $`e_k`$ is 0, a file that encoded the picture with the file's tables, as the canvas is made, would hold the file's levels but where a coefficient lies at the end of its interval, which the encoder's rounding decides.
 
 **Its projection.** $`P_{\mathcal C}(x)`$ of 4.4: each block's coefficients clipped to their intervals, $`\zeta = \mathrm{clip}(A x, a, b)`$, each cell's samples moved alike by the change of its mean, and the samples beyond the blocks as they are: of the canvases within the intervals, the nearest to $`x`$, its coefficients $`\zeta`$ to the rounding of the DCTs (1.1). The result is the projected canvas cut to the picture, and of a file in YCbCr JFIF's RGB of its planes, as with the reconstructions of 4. The projection moves the samples beyond the picture too, so that the picture cut from it, extended again by repeating its edges, need not lie within the intervals at the blocks that the picture covers in part.
+
+A lossless JPEG file has no coefficients: its intervals are those of its samples (11), and a picture is not projected onto them here.
 
 ## References
 

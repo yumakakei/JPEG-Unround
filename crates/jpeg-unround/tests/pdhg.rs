@@ -86,7 +86,7 @@ fn the_steps_keep_their_ratio_and_their_product() {
 fn the_defaults_scale_with_the_weight() {
     // What is not given is the model's default: the ratio over the weight squared, the
     // tolerance times it; what is given is kept.
-    let tv = pdhg::plan(&Options::default(), Weights::Tv(&Tv::default())).expect("a plan");
+    let tv = pdhg::plan(&Options::default(), Weights::Tv(&Tv::default()), 8).expect("a plan");
     assert_eq!(
         (tv.iterations, tv.tolerance, tv.step_ratio, tv.relaxation),
         (
@@ -96,7 +96,7 @@ fn the_defaults_scale_with_the_weight() {
             pdhg::TV_RELAXATION
         )
     );
-    let tgv = pdhg::plan(&Options::default(), Weights::Tgv(&Tgv::default())).expect("a plan");
+    let tgv = pdhg::plan(&Options::default(), Weights::Tgv(&Tgv::default()), 8).expect("a plan");
     assert_eq!(
         (tgv.iterations, tgv.tolerance, tgv.step_ratio, tgv.relaxation),
         (
@@ -110,7 +110,7 @@ fn the_defaults_scale_with_the_weight() {
         alpha: 4.0,
         ..Tv::default()
     };
-    let scaled = pdhg::plan(&Options::default(), Weights::Tv(&four)).expect("a plan");
+    let scaled = pdhg::plan(&Options::default(), Weights::Tv(&four), 8).expect("a plan");
     assert_eq!(scaled.step_ratio, pdhg::TV_RATIO / 16.0);
     assert_eq!(scaled.tolerance, pdhg::TV_TOLERANCE * 4.0);
     let half = Tgv {
@@ -127,6 +127,7 @@ fn the_defaults_scale_with_the_weight() {
             ..Options::default()
         },
         Weights::Tgv(&half),
+        8,
     )
     .expect("a plan");
     assert_eq!(
@@ -138,12 +139,12 @@ fn the_defaults_scale_with_the_weight() {
         scale_with_weight: false,
         ..Options::default()
     };
-    let plain = pdhg::plan(&unscaled, Weights::Tv(&four)).expect("a plan");
+    let plain = pdhg::plan(&unscaled, Weights::Tv(&four), 8).expect("a plan");
     assert_eq!(
         (plain.step_ratio, plain.tolerance),
         (pdhg::TV_RATIO, pdhg::TV_TOLERANCE)
     );
-    let plain = pdhg::plan(&unscaled, Weights::Tgv(&half)).expect("a plan");
+    let plain = pdhg::plan(&unscaled, Weights::Tgv(&half), 8).expect("a plan");
     assert_eq!(
         (plain.step_ratio, plain.tolerance),
         (pdhg::TGV_RATIO, pdhg::TGV_TOLERANCE)
@@ -152,8 +153,8 @@ fn the_defaults_scale_with_the_weight() {
 
 #[test]
 fn the_other_options_have_their_defaults_and_are_kept() {
-    let tv = pdhg::plan(&Options::default(), Weights::Tv(&Tv::default())).expect("a plan");
-    let tgv = pdhg::plan(&Options::default(), Weights::Tgv(&Tgv::default())).expect("a plan");
+    let tv = pdhg::plan(&Options::default(), Weights::Tv(&Tv::default()), 8).expect("a plan");
+    let tgv = pdhg::plan(&Options::default(), Weights::Tgv(&Tgv::default()), 8).expect("a plan");
     for settled in [tv, tgv] {
         assert_eq!(
             (
@@ -164,7 +165,7 @@ fn the_other_options_have_their_defaults_and_are_kept() {
             (0.99, 0.0, 0.0)
         );
         assert_eq!(settled.partial_radius, None);
-        assert_eq!(settled.free_radius, frames::FREE_RADIUS);
+        assert_eq!(settled.free_radius, 255.0);
     }
     assert_eq!(
         (tv.norm_squared, tgv.norm_squared),
@@ -178,7 +179,7 @@ fn the_other_options_have_their_defaults_and_are_kept() {
         partial_radius: Some(5.0),
         ..Options::default()
     };
-    let given = pdhg::plan(&options, Weights::Tgv(&Tgv::default())).expect("a plan");
+    let given = pdhg::plan(&options, Weights::Tgv(&Tgv::default()), 8).expect("a plan");
     assert_eq!(
         (given.relative_tolerance, given.partial_tolerance, given.step_product),
         (1e-3, 2e-3, 0.5)
@@ -190,7 +191,7 @@ fn the_other_options_have_their_defaults_and_are_kept() {
         ..Tv::default()
     };
     assert_eq!(
-        pdhg::plan(&Options::default(), Weights::Tv(&weighted))
+        pdhg::plan(&Options::default(), Weights::Tv(&weighted), 8)
             .expect("a plan")
             .norm_squared,
         32.0
@@ -284,7 +285,7 @@ fn the_plan_refuses_what_the_method_cannot_run_with() {
         ),
         (
             Options {
-                free_radius: f64::INFINITY,
+                free_radius: Some(f64::INFINITY),
                 ..Options::default()
             },
             Weights::Tgv(&tgv),
@@ -292,7 +293,7 @@ fn the_plan_refuses_what_the_method_cannot_run_with() {
         ),
     ];
     for (options, weights, fragment) in cases {
-        let error = pdhg::plan(&options, weights).expect_err("refused");
+        let error = pdhg::plan(&options, weights, 8).expect_err("refused");
         assert!(error.to_string().contains(fragment), "{error}");
     }
 }
@@ -301,7 +302,7 @@ fn the_plan_refuses_what_the_method_cannot_run_with() {
 fn the_plan_refuses_weights_that_the_method_cannot_run_with() {
     let tv = Tv::default();
     let refused = |weights: Weights<'_>, fragment: &str| {
-        let error = pdhg::plan(&Options::default(), weights).expect_err("refused");
+        let error = pdhg::plan(&Options::default(), weights, 8).expect_err("refused");
         assert!(error.to_string().contains(fragment), "{error}");
     };
     refused(
@@ -336,10 +337,10 @@ fn the_plan_refuses_weights_that_the_method_cannot_run_with() {
     let all = Options {
         tolerance: Some(-1.0),
         step_product: 2.0,
-        free_radius: -1.0,
+        free_radius: Some(-1.0),
         ..Options::default()
     };
-    let error = pdhg::plan(&all, Weights::Tv(&tv)).expect_err("refused").to_string();
+    let error = pdhg::plan(&all, Weights::Tv(&tv), 8).expect_err("refused").to_string();
     for fragment in ["the tolerance", "product", "free samples"] {
         assert!(error.contains(fragment), "{error}");
     }

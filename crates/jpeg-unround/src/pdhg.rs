@@ -22,7 +22,7 @@ use std::ops::ControlFlow;
 use crate::error::Error;
 use crate::exact::nearest_from_usize;
 use crate::frames::{self, Dual, Frame, Primal, Tensor, Vector};
-use crate::model::{Tgv, Tv};
+use crate::model::{self, Tgv, Tv};
 use crate::planar::Layout;
 use crate::records::Values;
 use crate::results::{FrameResult, Recorder, Stop};
@@ -70,11 +70,12 @@ pub const TGV_RELAXATION: f64 = 1.9;
 /// `rho` of the relaxed steps, in (0, 2), `step_product` `sigma tau L^2`, in (0, 1),
 /// and `norm_squared` the `L^2` of the steps, a bound of `||K||^2`: below `||K||^2`
 /// the method need not converge. Where they are `None`, they are the model's
-/// defaults ([`plan`]), which follow the weight of the first-order term unless
-/// `scale_with_weight` is false. Every `record_every` iterations (0: none but the
-/// last), and after the last, the solver records the primal and dual values, and
-/// checks the tolerances. Where a frame has free samples, every gap is the partial
-/// gap of `free_radius`, `R` of 6.6.
+/// defaults ([`plan`]), which follow the weight of the first-order term and the
+/// samples' bits unless `scale_with_weight` is false. Every `record_every` iterations
+/// (0: none but the last), and after the last, the solver records the primal and
+/// dual values, and checks the tolerances. Where a frame has free samples, every gap
+/// is the partial gap of `free_radius`, `R` of 6.6, by default `2^b - 1` of samples
+/// of `b` bits.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Options {
     /// The most iterations.
@@ -93,14 +94,15 @@ pub struct Options {
     pub step_product: f64,
     /// `L^2`, a bound of `||K||^2`.
     pub norm_squared: Option<f64>,
-    /// Whether the defaults of the ratio and of the tolerance follow the weight.
+    /// Whether the defaults of the ratio and of the tolerance follow the weight and
+    /// the samples' bits.
     pub scale_with_weight: bool,
     /// How many iterations lie between records.
     pub record_every: u64,
     /// The radius of TGV's partial gap, where it is taken.
     pub partial_radius: Option<f64>,
-    /// `R` of the box of free samples.
-    pub free_radius: f64,
+    /// `R` of the box of free samples: by default `2^b - 1`.
+    pub free_radius: Option<f64>,
     /// The threads that sweep the canvas at once, each a strip of bands: 0 for as many
     /// as the processor runs at once. The result is the same, to the last bit,
     /// whatever their count.
@@ -121,7 +123,7 @@ impl Default for Options {
             scale_with_weight: true,
             record_every: 10,
             partial_radius: None,
-            free_radius: frames::FREE_RADIUS,
+            free_radius: None,
             threads: 0,
         }
     }
@@ -178,17 +180,19 @@ pub enum Weights<'a> {
 /// The options with the model's defaults in place of `None`, checked (docs/MATH.md,
 /// 5 and 6.5).
 ///
-/// The defaults were chosen with the weight `alpha` of TV, or `alpha1` of TGV, of 1.
-/// The dual variables are in its units and the objective scales with it, so the
-/// ratio of the steps is the default over its square and the tolerance the default
-/// times it, unless `scale_with_weight` is false. `L^2` is by default the bound of
-/// the model times the largest channel weight squared.
+/// The defaults were chosen with the weight `alpha` of TV, or `alpha1` of TGV, of 1,
+/// on samples of 8 bits. The dual variables are in the weight's units, the primal
+/// ones in the samples', and the objective scales with both, so of samples of `bits`
+/// bits the ratio of the steps is the default times `psi^2 / alpha^2` and the
+/// tolerance the default times `psi alpha`, `psi` of [`model::units_of_bits`], unless
+/// `scale_with_weight` is false. `L^2` is by default the bound of the model times the
+/// largest channel weight squared, and `R` of the free samples `2^b - 1`.
 ///
 /// # Errors
 ///
 /// [`Error::Options`] for what the method cannot run with: every value out of its
 /// range, in one message.
-pub fn plan(options: &Options, weights: Weights<'_>) -> Result<Plan, Error> {
+pub fn plan(options: &Options, weights: Weights<'_>, bits: u32) -> Result<Plan, Error> {
     let (iterations, tolerance, ratio, alpha, relaxation, mut norm_squared, channel_weights) = match weights {
         Weights::Tv(tv) => {
             if options.partial_radius.is_some() || options.partial_tolerance != 0.0 {
@@ -236,19 +240,23 @@ pub fn plan(options: &Options, weights: Weights<'_>) -> Result<Plan, Error> {
         let largest = gammas.iter().copied().fold(0.0, f64::max);
         norm_squared *= largest * largest;
     }
-    let scale = if options.scale_with_weight { alpha } else { 1.0 };
+    let (scale, units) = if options.scale_with_weight {
+        (alpha, model::units_of_bits(bits))
+    } else {
+        (1.0, 1.0)
+    };
     let settled = Plan {
         iterations: options.iterations.unwrap_or(iterations),
-        tolerance: options.tolerance.unwrap_or(tolerance * scale),
+        tolerance: options.tolerance.unwrap_or(tolerance * scale * units),
         relative_tolerance: options.relative_tolerance,
         partial_tolerance: options.partial_tolerance,
-        step_ratio: options.step_ratio.unwrap_or(ratio / (scale * scale)),
+        step_ratio: options.step_ratio.unwrap_or(ratio * (units * units) / (scale * scale)),
         relaxation: options.relaxation.unwrap_or(relaxation),
         step_product: options.step_product,
         norm_squared: options.norm_squared.unwrap_or(norm_squared),
         record_every: options.record_every,
         partial_radius: options.partial_radius,
-        free_radius: options.free_radius,
+        free_radius: options.free_radius.unwrap_or_else(|| model::top_of_bits(bits)),
         threads: threads_of(options.threads),
     };
     check(&settled)?;
@@ -697,7 +705,7 @@ pub fn solve_tv(
     initial: Option<&Initial>,
     mut observer: Option<&mut Observer<'_>>,
 ) -> Result<FrameResult, Error> {
-    let settled = plan(options, Weights::Tv(weights))?;
+    let settled = plan(options, Weights::Tv(weights), frame.bits())?;
     let (tau, sigma) = steps(settled.norm_squared, settled.step_ratio, settled.step_product)?;
     let gammas = frame.channel_weights(weights.channel_weights.as_deref())?;
     if initial.is_some_and(|first| first.w.is_some() || first.r.is_some()) {
@@ -791,7 +799,7 @@ pub fn solve_tgv(
     initial: Option<&Initial>,
     mut observer: Option<&mut Observer<'_>>,
 ) -> Result<FrameResult, Error> {
-    let settled = plan(options, Weights::Tgv(weights))?;
+    let settled = plan(options, Weights::Tgv(weights), frame.bits())?;
     let (tau, sigma) = steps(settled.norm_squared, settled.step_ratio, settled.step_product)?;
     let gammas = frame.channel_weights(weights.channel_weights.as_deref())?;
     let size = frame.samples();

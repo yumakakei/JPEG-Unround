@@ -130,7 +130,7 @@ fn picture_of(result: *const UnroundResult) -> (Vec<f64>, u64, u64, u64) {
 
 #[test]
 fn the_versions_are_those_of_the_header() {
-    assert_eq!(capi::unround_abi_version(), 6);
+    assert_eq!(capi::unround_abi_version(), 7);
     // SAFETY: the version is a NUL-terminated string of static storage.
     let version = unsafe { CStr::from_ptr(capi::unround_version()) };
     assert!(version.to_string_lossy().starts_with("unround "));
@@ -159,10 +159,12 @@ fn settings_are_made_from_the_options_of_the_command_line() {
         "--mu=0.5",
         "--iterations=7",
         "--alpha=1.0",
-        "--free-radius=255.0",
+        "--record-every=10",
     ] {
         assert!(options.contains(&option), "{option} in {text}");
     }
+    // The radius of the free samples follows the samples' bits unless it is given.
+    assert!(!text.contains("--free-radius"), "{text}");
     let again = settings(&options).expect("the options give settings");
     // SAFETY: as above, with a buffer too short, which is cut.
     let cut = unsafe { capi::unround_settings_options(again, buffer.as_mut_ptr(), 9) };
@@ -249,6 +251,8 @@ fn components_given_as_arrays_solve_as_their_file() {
         width: 30,
         color_space: 1,
         count: 1,
+        bits: 8,
+        adobe_transform: -1,
         components: &raw const component,
     };
     let mut result: *mut UnroundResult = ptr::null_mut();
@@ -473,7 +477,7 @@ fn a_png_file_reconstructs_as_the_library_reconstructs_it() {
             )
         );
         // Rounded to 8 bits, the result gives back the file's levels.
-        let back = output::eight_bits(&picture, 12, 17, 4, output::Dither::None).expect("finite samples");
+        let back = output::eight_bits(&picture, 12, 17, 4, 8, output::Dither::None).expect("finite samples");
         assert_eq!(back, levels);
         free_result(result);
         free_settings(made);
@@ -685,6 +689,7 @@ fn the_writers_and_the_conversion_are_the_library_s() {
                 3,
                 3,
                 ycbcr,
+                8,
                 ptr::null(),
                 0,
                 &raw mut bytes,
@@ -698,9 +703,20 @@ fn the_writers_and_the_conversion_are_the_library_s() {
         let written = unsafe { slice::from_raw_parts(bytes, usize::try_from(size).expect("fits")) }.to_vec();
         assert_eq!(
             written,
-            tiff::float64(&samples, 2, 3, 3, ycbcr == 1, None)
-                .expect("a file")
-                .bytes
+            tiff::float64(
+                &samples,
+                2,
+                3,
+                3,
+                if ycbcr == 1 {
+                    tiff::Photometric::YCbCr { bits: 8 }
+                } else {
+                    tiff::Photometric::Plain
+                },
+                None
+            )
+            .expect("a file")
+            .bytes
         );
         // SAFETY: the bytes are freed once, with their size.
         unsafe { capi::unround_bytes_free(bytes, size) };
@@ -718,6 +734,7 @@ fn the_writers_and_the_conversion_are_the_library_s() {
                 2,
                 3,
                 3,
+                8,
                 1,
                 dither,
                 &raw mut bytes,
@@ -733,7 +750,7 @@ fn the_writers_and_the_conversion_are_the_library_s() {
             sixteen: true,
             dither: made,
         };
-        assert_eq!(written, output::pnm(&samples, 2, 3, 3, depth).expect("a file"));
+        assert_eq!(written, output::pnm(&samples, 2, 3, 3, 8, depth).expect("a file"));
         // SAFETY: as above.
         unsafe { capi::unround_bytes_free(bytes, size) };
     }
@@ -746,6 +763,7 @@ fn the_writers_and_the_conversion_are_the_library_s() {
             2,
             3,
             3,
+            8,
             0,
             3,
             &raw mut bytes,
@@ -758,14 +776,14 @@ fn the_writers_and_the_conversion_are_the_library_s() {
     assert!(bytes.is_null());
     let mut rgb = vec![0.0; samples.len()];
     // SAFETY: both arrays have 3 x 2 x 3 doubles.
-    let status = unsafe { capi::unround_to_rgb(samples.as_ptr(), 2, 3, rgb.as_mut_ptr()) };
+    let status = unsafe { capi::unround_to_rgb(samples.as_ptr(), 2, 3, 8, rgb.as_mut_ptr()) };
     assert_eq!(status, capi::OK);
-    assert_eq!(rgb, colour::to_rgb(&samples, 2, 3).expect("planes"));
+    assert_eq!(rgb, colour::to_rgb(&samples, 2, 3, 8).expect("planes"));
     let mut back = vec![0.0; samples.len()];
     // SAFETY: as above.
-    let status = unsafe { capi::unround_to_ycbcr(rgb.as_ptr(), 2, 3, back.as_mut_ptr()) };
+    let status = unsafe { capi::unround_to_ycbcr(rgb.as_ptr(), 2, 3, 8, back.as_mut_ptr()) };
     assert_eq!(status, capi::OK);
-    assert_eq!(back, colour::to_ycbcr(&rgb, 2, 3).expect("a picture"));
+    assert_eq!(back, colour::to_ycbcr(&rgb, 2, 3, 8).expect("a picture"));
 }
 
 #[test]
@@ -817,6 +835,10 @@ fn taken(bytes: *mut u8, size: u64, message: &[c_char]) -> (Vec<u8>, String) {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "each call of the interface takes its every argument, one to a line"
+)]
 fn png_and_the_icc_profile_are_the_library_s() {
     let samples: Vec<f64> = (0..4 * 5 * 3).map(|index| f64::from(index) * 4.5 - 7.0).collect();
     let rgb = profile(420, *b"RGB ");
@@ -837,6 +859,7 @@ fn png_and_the_icc_profile_are_the_library_s() {
                 4,
                 5,
                 3,
+                8,
                 sixteen,
                 dither,
                 compression,
@@ -863,6 +886,7 @@ fn png_and_the_icc_profile_are_the_library_s() {
             4,
             5,
             3,
+            8,
             depth,
             u8::try_from(compression).ok(),
             icc.map(Vec::as_slice),
@@ -882,6 +906,7 @@ fn png_and_the_icc_profile_are_the_library_s() {
                 5,
                 3,
                 0,
+                8,
                 pointer,
                 u64::try_from(length).expect("fits"),
                 &raw mut bytes,
@@ -891,7 +916,8 @@ fn png_and_the_icc_profile_are_the_library_s() {
             )
         };
         assert_eq!(status, capi::OK);
-        let written = tiff::float64(&samples, 4, 5, 3, false, icc.map(Vec::as_slice)).expect("a file");
+        let written =
+            tiff::float64(&samples, 4, 5, 3, tiff::Photometric::Plain, icc.map(Vec::as_slice)).expect("a file");
         assert_eq!(taken(bytes, size, &message), (written.bytes, written.warning));
     }
 
@@ -905,6 +931,7 @@ fn png_and_the_icc_profile_are_the_library_s() {
             4,
             5,
             3,
+            8,
             0,
             capi::DITHER_BLUE_NOISE,
             10,
@@ -997,4 +1024,72 @@ fn a_picture_turns_as_the_library_turns_it() {
         .to_string_lossy()
         .into_owned();
     assert!(text.contains("1 to 8"), "{text}");
+}
+
+#[test]
+fn a_lossless_file_and_a_file_of_inks_say_what_they_are() {
+    use unround_jpeg::testing::{self, Component, Data, Entropy, File, Process};
+    let one = |id| Component {
+        id,
+        h: 1,
+        v: 1,
+        quant_slot: 0,
+    };
+    // A lossless file of 12 bits and the point transform 2: format 3, its own bits.
+    let mut file = File {
+        width: 9,
+        height: 7,
+        precision: 12,
+        components: vec![one(1)],
+        quant_tables: [None; 4],
+        process: Process::Lossless {
+            predictor: 2,
+            point_transform: 2,
+            interleaved: true,
+        },
+        entropy: Entropy::Huffman { optimized: true },
+        ..File::default()
+    };
+    file.data = Data::Samples(vec![(0..63).map(|index| (index * 52) % 4096).collect()]);
+    let data = testing::write(&file).expect("a file");
+    let made = settings(&["--method", "tv", "--iterations", "10"]).expect("settings");
+    let (status, result, message) = decode_with(&data, made, None, ptr::null_mut());
+    assert_eq!(status, capi::OK, "{message}");
+    assert_eq!(file_of(result), (capi::FORMAT_LOSSLESS, 12, COLOR_GRAYSCALE, 0, 0));
+    free_result(result);
+    free_settings(made);
+    // A file of four components with Adobe's segment: its inks.
+    let mut file = File {
+        width: 9,
+        height: 7,
+        components: (1..=4).map(one).collect(),
+        adobe_transform: Some(0),
+        process: Process::Sequential { interleaved: true },
+        ..File::default()
+    };
+    let blocks = testing::blocks(&file);
+    file.data = Data::Coefficients(
+        blocks
+            .iter()
+            .map(|&(across, down)| vec![0; across * down * 64])
+            .collect(),
+    );
+    let data = testing::write(&file).expect("a file");
+    let made = settings(&["--method", "mmse"]).expect("settings");
+    let (status, result, message) = decode_with(&data, made, None, ptr::null_mut());
+    assert_eq!(status, capi::OK, "{message}");
+    assert_eq!(
+        file_of(result),
+        (capi::FORMAT_JPEG, 8, unround_capi::jpeg::COLOR_CMYK, 0, 4)
+    );
+    let (mut height, mut width, mut channels) = (0, 0, 0);
+    // SAFETY: result is live, and the sizes are valid for writes.
+    let picture = unsafe { capi::unround_result_picture(result, &raw mut height, &raw mut width, &raw mut channels) };
+    assert_eq!((height, width, channels), (7, 9, 4));
+    // SAFETY: the picture holds height x width x channels doubles while the result lives.
+    let inks = unsafe { slice::from_raw_parts(picture, 7 * 9 * 4) };
+    // Every level 0: the middle, 128, complemented.
+    assert!(inks.iter().all(|&ink| (ink - 127.0).abs() < 1e-9), "{:?}", &inks[..4]);
+    free_result(result);
+    free_settings(made);
 }

@@ -31,8 +31,8 @@ use crate::pdhg::Record;
 use crate::picture::{self, Summary};
 use crate::results::{History, Stop};
 use crate::rounded::{self, Reconstructed};
-use crate::tiff;
-use unround_jpeg::ColorSpace;
+use crate::tiff::{self, Photometric};
+use unround_jpeg::{ColorSpace, Image};
 
 /// The version of JPEG-Unround and the implementation that runs.
 pub const VERSION: &str = concat!("unround ", env!("CARGO_PKG_VERSION"), " (Rust)");
@@ -508,9 +508,7 @@ fn settings(reader: &mut Reader<'_>) -> Settings {
     if let Some(value) = reader.count("record-every", 0) {
         solver.record_every = value;
     }
-    if let Some(value) = reader.number("free-radius", at_least_zero, "at least 0 and finite") {
-        solver.free_radius = value;
-    }
+    solver.free_radius = reader.number("free-radius", at_least_zero, "at least 0 and finite");
     if let Some(value) = reader.count("threads", 0) {
         solver.threads = usize::try_from(value).unwrap_or(usize::MAX);
     }
@@ -614,6 +612,7 @@ fn listed(terms: &[DataTerm], value: impl Fn(&DataTerm) -> String) -> Option<Str
 /// reads back as the same double. The weights of the channels, and whether they are
 /// coupled, are one option: the method's model's, TGV's for TGV and TV's otherwise.
 #[must_use]
+#[expect(clippy::too_many_lines, reason = "every option of the settings, one after another")]
 pub fn options_of(settings: &Settings) -> Vec<String> {
     let mut options = Vec::new();
     let mut put = |name: &str, value: String| options.push(format!("--{name}={value}"));
@@ -688,7 +687,9 @@ pub fn options_of(settings: &Settings) -> Vec<String> {
         put("norm-squared", decimal(norm_squared));
     }
     put("record-every", solver.record_every.to_string());
-    put("free-radius", decimal(solver.free_radius));
+    if let Some(radius) = solver.free_radius {
+        put("free-radius", decimal(radius));
+    }
     put("threads", solver.threads.to_string());
     let method = &settings.subgradient;
     put("subgradient-iterations", method.iterations.to_string());
@@ -972,6 +973,7 @@ pub fn report(command: &Command, decoded: &Decoded, outcome: &Outcome) -> String
     let _ = writeln!(text, "  \"height\": {},", decoded.height);
     let _ = writeln!(text, "  \"width\": {},", decoded.width);
     let _ = writeln!(text, "  \"color_space\": {},", json_string(space));
+    let _ = writeln!(text, "  \"bits\": {},", decoded.bits);
     let _ = writeln!(text, "  \"exif_orientation\": {},", decoded.exif_orientation);
     let _ = writeln!(text, "  \"oriented\": {},", outcome.oriented);
     let _ = writeln!(text, "  \"icc_profile\": {},", outcome.icc_profile);
@@ -1040,8 +1042,92 @@ fn write_output(path: &Path, bytes: &[u8], overwrite: bool) -> Result<(), Error>
 }
 
 /// The file of the result, as the command asks for it, and what its writing did.
+/// A picture to write: its samples, interleaved, its size, the bits whose units they
+/// are in, what they are, and what the file says of it.
+struct Picture<'a> {
+    samples: Cow<'a, [f64]>,
+    height: usize,
+    width: usize,
+    channels: usize,
+    bits: u32,
+    photometric: Photometric,
+    icc_profile: Option<&'a [u8]>,
+    exif_orientation: i32,
+}
+
+/// The file of a picture, as the command asks for it, turned upright where the
+/// command and the picture's orientation say, and whether it was turned. A picture of
+/// inks is written as TIFF alone.
+fn write_picture(command: &Command, picture: Picture<'_>) -> Result<(Written, bool, bool), (u8, String)> {
+    let failed = |error: Error| (3, error.to_string());
+    let Picture {
+        samples,
+        height,
+        width,
+        channels,
+        bits,
+        photometric,
+        icc_profile,
+        exif_orientation,
+    } = picture;
+    if photometric == Photometric::Inks && command.format != Format::Tiff {
+        return Err((
+            2,
+            "a picture of inks (CMYK) is written as TIFF alone: PNG and PNM hold no inks, and what colour they make is \
+             the ICC profile's to say"
+                .into(),
+        ));
+    }
+    let turn = command.orientation == Orientation::Apply && !matches!(exif_orientation, 0 | 1);
+    let (samples, height, width) = if turn {
+        let turned = orientation::oriented(&samples, height, width, channels, exif_orientation).map_err(failed)?;
+        (Cow::Owned(turned.samples), turned.height, turned.width)
+    } else {
+        (samples, height, width)
+    };
+    let icc_profile = icc_profile.filter(|_| command.icc);
+    let depth = Depth {
+        sixteen: command.bits == Bits::Sixteen,
+        dither: command.dither,
+    };
+    let written = match command.format {
+        Format::Tiff => tiff::float64(&samples, height, width, channels, photometric, icc_profile),
+        Format::Png => output::png(
+            &samples,
+            height,
+            width,
+            channels,
+            bits,
+            depth,
+            command.compression,
+            icc_profile,
+        ),
+        Format::Pnm => output::pnm(&samples, height, width, channels, bits, depth).map(|bytes| Written {
+            bytes,
+            warning: if icc_profile.is_some() {
+                "PNM holds no ICC profile: the file's is not written".to_owned()
+            } else {
+                String::new()
+            },
+        }),
+    }
+    .map_err(failed)?;
+    // Both writers leave out a profile that their check refuses.
+    let profile = command.format != Format::Pnm
+        && icc_profile.is_some_and(|profile| {
+            if photometric == Photometric::Inks {
+                tiff::check_inks_icc(profile).is_ok()
+            } else {
+                crate::png::check_icc(profile, u32::try_from(channels).unwrap_or(u32::MAX)).is_ok()
+            }
+        });
+    Ok((written, turn, profile))
+}
+
+/// The file of a JPEG file's result, as the command asks for it, and what its writing
+/// did.
 fn write(command: &Command, decoded: &Decoded) -> Result<(Written, Outcome), (u8, String)> {
-    let (samples, channels) = if command.ycbcr {
+    let (samples, channels, photometric) = if command.ycbcr {
         if decoded.color_space != ColorSpace::YCbCr {
             return Err((2, "--ycbcr is for files in YCbCr".into()));
         }
@@ -1053,58 +1139,31 @@ fn write(command: &Command, decoded: &Decoded) -> Result<(Written, Outcome), (u8
                 interleaved.push(decoded.planes[channel * size + pixel]);
             }
         }
-        (Cow::Owned(interleaved), 3)
+        (Cow::Owned(interleaved), 3, Photometric::YCbCr { bits: decoded.bits })
     } else {
-        (Cow::Borrowed(decoded.picture.as_slice()), decoded.channels)
+        let photometric = if matches!(decoded.color_space, ColorSpace::Cmyk | ColorSpace::Ycck) {
+            Photometric::Inks
+        } else {
+            Photometric::Plain
+        };
+        (Cow::Borrowed(decoded.picture.as_slice()), decoded.channels, photometric)
     };
-    let failed = |error: Error| (3, error.to_string());
-    let turn = command.orientation == Orientation::Apply && !matches!(decoded.exif_orientation, 0 | 1);
-    let (samples, height, width) = if turn {
-        let turned = orientation::oriented(
-            &samples,
-            decoded.height,
-            decoded.width,
+    let (written, oriented, icc_profile) = write_picture(
+        command,
+        Picture {
+            samples,
+            height: decoded.height,
+            width: decoded.width,
             channels,
-            decoded.exif_orientation,
-        )
-        .map_err(failed)?;
-        (Cow::Owned(turned.samples), turned.height, turned.width)
-    } else {
-        (samples, decoded.height, decoded.width)
-    };
-    let icc_profile = decoded.icc_profile.as_deref().filter(|_| command.icc);
-    let depth = Depth {
-        sixteen: command.bits == Bits::Sixteen,
-        dither: command.dither,
-    };
-    let written = match command.format {
-        Format::Tiff => tiff::float64(&samples, height, width, channels, command.ycbcr, icc_profile),
-        Format::Png => output::png(
-            &samples,
-            height,
-            width,
-            channels,
-            depth,
-            command.compression,
-            icc_profile,
-        ),
-        Format::Pnm => output::pnm(&samples, height, width, channels, depth).map(|bytes| Written {
-            bytes,
-            warning: if icc_profile.is_some() {
-                "PNM holds no ICC profile: the file's is not written".to_owned()
-            } else {
-                String::new()
-            },
-        }),
-    }
-    .map_err(failed)?;
+            bits: decoded.bits,
+            photometric,
+            icc_profile: decoded.icc_profile.as_deref(),
+            exif_orientation: decoded.exif_orientation,
+        },
+    )?;
     let outcome = Outcome {
-        oriented: turn,
-        // Both writers leave out a profile that the check of an iCCP chunk refuses.
-        icc_profile: command.format != Format::Pnm
-            && icc_profile.is_some_and(|profile| {
-                crate::png::check_icc(profile, u32::try_from(channels).unwrap_or(u32::MAX)).is_ok()
-            }),
+        oriented,
+        icc_profile,
         // The reading's, then the writing's.
         warnings: [&decoded.warning, &written.warning]
             .into_iter()
@@ -1138,16 +1197,22 @@ pub fn run(command: &Command) -> Result<(), (u8, String)> {
     } else {
         None
     };
-    if rounded::is_png(&data) {
-        return run_rounded(command, &data, observer);
-    }
-    let decoded = decode::decode(&data, &command.settings, observer).map_err(|error| {
+    let failed = |error: Error| {
         let status = match error {
             Error::Options(_) => 2,
             _ => 1,
         };
         (status, format!("{}: {error}", command.input.display()))
-    })?;
+    };
+    if rounded::is_png(&data) {
+        return run_rounded(command, Source::Png(&data), observer);
+    }
+    let image = Image::read(&data, &command.settings.read).map_err(|error| failed(Error::Read(error)))?;
+    if image.lossless() {
+        return run_rounded(command, Source::Lossless(&image), observer);
+    }
+    let input = Input::of_image(&image).map_err(failed)?;
+    let decoded = decode::solve(&input, &command.settings, observer).map_err(failed)?;
     let (written, outcome) = write(command, &decoded)?;
     write_output(&command.output, &written.bytes, command.overwrite)
         .map_err(|error| (3, format!("{}: {error}", command.output.display())))?;
@@ -1174,82 +1239,68 @@ pub fn run(command: &Command) -> Result<(), (u8, String)> {
     Ok(())
 }
 
-/// The file of a PNG file's result, as the command asks for it, and what its writing
-/// did. Nothing is turned: PNG's orientation is not read.
+/// The file of a picture of rounded samples' result, as the command asks for it, and
+/// what its writing did: a PNG file's is not turned, its orientation is not read; a
+/// lossless JPEG file's is, as a JPEG file's.
 fn write_rounded(command: &Command, reconstructed: &Reconstructed) -> Result<(Written, Outcome), (u8, String)> {
-    let failed = |error: Error| (3, error.to_string());
-    let Reconstructed {
-        picture,
-        height,
-        width,
-        channels,
-        ..
-    } = reconstructed;
-    let (height, width, channels) = (*height, *width, *channels);
-    let icc_profile = reconstructed.icc_profile.as_deref().filter(|_| command.icc);
-    let depth = Depth {
-        sixteen: command.bits == Bits::Sixteen,
-        dither: command.dither,
+    let photometric = if matches!(reconstructed.color_space, ColorSpace::Cmyk | ColorSpace::Ycck) {
+        Photometric::Inks
+    } else {
+        Photometric::Plain
     };
-    let written = match command.format {
-        Format::Tiff => tiff::float64(picture, height, width, channels, false, icc_profile),
-        Format::Png => output::png(
-            picture,
-            height,
-            width,
-            channels,
-            depth,
-            command.compression,
+    let (written, oriented, icc_profile) = write_picture(
+        command,
+        Picture {
+            samples: Cow::Borrowed(reconstructed.picture.as_slice()),
+            height: reconstructed.height,
+            width: reconstructed.width,
+            channels: reconstructed.channels,
+            bits: reconstructed.bits,
+            photometric,
+            icc_profile: reconstructed.icc_profile.as_deref(),
+            exif_orientation: reconstructed.exif_orientation,
+        },
+    )?;
+    let warnings = [&reconstructed.warning, &written.warning]
+        .into_iter()
+        .filter(|warning| !warning.is_empty())
+        .cloned()
+        .collect();
+    Ok((
+        written,
+        Outcome {
+            oriented,
             icc_profile,
-        ),
-        Format::Pnm => output::pnm(picture, height, width, channels, depth).map(|bytes| Written {
-            bytes,
-            warning: if icc_profile.is_some() {
-                "PNM holds no ICC profile: the file's is not written".to_owned()
-            } else {
-                String::new()
-            },
-        }),
-    }
-    .map_err(failed)?;
-    let mut warnings = Vec::new();
-    for warning in [&reconstructed.warning, &written.warning] {
-        if !warning.is_empty() {
-            warnings.push(warning.clone());
-        }
-    }
-    let outcome = Outcome {
-        oriented: false,
-        icc_profile: command.format != Format::Pnm
-            && icc_profile.is_some_and(|profile| {
-                crate::png::check_icc(profile, u32::try_from(channels).unwrap_or(u32::MAX)).is_ok()
-            }),
-        warnings,
-    };
-    Ok((written, outcome))
+            warnings,
+        },
+    ))
 }
 
 /// The report of a PNG file's reconstruction, as a JSON object (docs/CLI.md): that of
 /// a JPEG file's, with the colours' records, and the alpha's iterations and stop.
 fn report_rounded(command: &Command, reconstructed: &Reconstructed, outcome: &Outcome) -> String {
-    let space = match reconstructed.channels {
-        1 | 2 => "grayscale",
-        _ => "rgb",
-    };
+    let space = space_name(reconstructed.color_space);
     let method = match command.settings.method {
         Method::Tv => "tv",
         _ => "tgv",
     };
+    let format = match reconstructed.origin {
+        rounded::Origin::Png => "png",
+        rounded::Origin::Lossless => "jpeg",
+    };
     let mut text = String::from("{\n");
     let _ = writeln!(text, "  \"version\": {},", json_string(VERSION));
     let _ = writeln!(text, "  \"input\": {},", json_string(&command.input.to_string_lossy()));
-    let _ = writeln!(text, "  \"input_format\": \"png\",");
+    let _ = writeln!(text, "  \"input_format\": {},", json_string(format));
     let _ = writeln!(text, "  \"height\": {},", reconstructed.height);
     let _ = writeln!(text, "  \"width\": {},", reconstructed.width);
     let _ = writeln!(text, "  \"color_space\": {},", json_string(space));
     let _ = writeln!(text, "  \"bits\": {},", reconstructed.bits);
+    if reconstructed.origin == rounded::Origin::Lossless {
+        let _ = writeln!(text, "  \"point_transform\": {},", reconstructed.point_transform);
+    }
     let _ = writeln!(text, "  \"alpha\": {},", reconstructed.alpha.is_some());
-    let _ = writeln!(text, "  \"exif_orientation\": 0,");
+    let _ = writeln!(text, "  \"exif_orientation\": {},", reconstructed.exif_orientation);
     let _ = writeln!(text, "  \"oriented\": {},", outcome.oriented);
     let _ = writeln!(text, "  \"icc_profile\": {},", outcome.icc_profile);
     let _ = writeln!(text, "  \"dither\": {},", dither_json(command));
@@ -1297,17 +1348,28 @@ fn report_rounded(command: &Command, reconstructed: &Reconstructed, outcome: &Ou
     text
 }
 
-/// Runs a command on a PNG file: reads it, reconstructs it within the intervals of its
-/// samples, and writes the result.
+/// A picture of rounded samples: a PNG file's bytes, or a lossless JPEG file read.
+#[derive(Clone, Copy)]
+enum Source<'a> {
+    Png(&'a [u8]),
+    Lossless(&'a Image),
+}
+
+/// Runs a command on a picture of rounded samples, a PNG file or a lossless JPEG file:
+/// reconstructs it within the intervals of its samples, and writes the result.
 fn run_rounded(
     command: &Command,
-    data: &[u8],
+    source: Source<'_>,
     observer: Option<&mut crate::pdhg::Observer<'_>>,
 ) -> Result<(), (u8, String)> {
     if command.ycbcr {
-        return Err((2, "--ycbcr is for JPEG files in YCbCr".into()));
+        return Err((2, "--ycbcr is for JPEG files of the DCT in YCbCr".into()));
     }
-    let reconstructed = rounded::reconstruct(data, &command.settings, observer).map_err(|error| {
+    let reconstructed = match source {
+        Source::Png(data) => rounded::reconstruct(data, &command.settings, observer),
+        Source::Lossless(image) => rounded::reconstruct_lossless(image, &command.settings, observer),
+    }
+    .map_err(|error| {
         let status = match error {
             Error::Options(_) => 2,
             _ => 1,
@@ -1346,14 +1408,16 @@ fn run_rounded(
     Ok(())
 }
 
-/// The samples of a PNG file's levels on the scale of 0 to 255: level `v` of `bits`
-/// bits is the double nearest to `v 255 / (2^bits - 1)`, a quotient of integers that
-/// doubles hold, which the division rounds once.
-fn scaled(levels: &[u16], bits: u32) -> Vec<f64> {
+/// The samples of a PNG file's levels in the units of samples of `target` bits, 0 to
+/// `2^t - 1`: level `v` of `bits` bits is the double nearest to
+/// `v (2^t - 1) / (2^bits - 1)`, a quotient of integers that doubles hold, which the
+/// division rounds once (and nothing where the bits are the same).
+fn scaled(levels: &[u16], bits: u32, target: u32) -> Vec<f64> {
     let top = f64::from((1_u32 << bits) - 1);
+    let range = (1_u32 << target) - 1;
     levels
         .iter()
-        .map(|&level| f64::from(u32::from(level) * 255) / top)
+        .map(|&level| f64::from(u32::from(level) * range) / top)
         .collect()
 }
 
@@ -1369,6 +1433,11 @@ fn picture_of(command: &Command, path: &Path, input: &Input) -> Result<(Vec<f64>
     let png = crate::png::read(&data, command.settings.read.max_pixels)
         .map_err(|error| not_taken(format!("the picture is not read: {error}")))?;
     let channels = picture::channels_of(input);
+    if channels == 4 {
+        return Err(not_taken(
+            "a picture of inks is not taken: the picture to project is a PNG file, which holds no inks".into(),
+        ));
+    }
     let levels = match (usize::try_from(png.channels).unwrap_or(0), channels) {
         (1, 1) | (3, 3) => png.samples,
         (3, 1)
@@ -1417,7 +1486,7 @@ fn picture_of(command: &Command, path: &Path, input: &Input) -> Result<(Vec<f64>
             size.0, size.1
         )));
     }
-    let samples = scaled(&levels, png.bits);
+    let samples = scaled(&levels, png.bits, input.bits);
     if !turn {
         return Ok((samples, png.warning));
     }
@@ -1483,6 +1552,7 @@ fn report_projection(
     let _ = writeln!(text, "  \"height\": {},", decoded.height);
     let _ = writeln!(text, "  \"width\": {},", decoded.width);
     let _ = writeln!(text, "  \"color_space\": {},", json_string(space));
+    let _ = writeln!(text, "  \"bits\": {},", decoded.bits);
     let _ = writeln!(text, "  \"exif_orientation\": {},", decoded.exif_orientation);
     let _ = writeln!(text, "  \"oriented\": {},", outcome.oriented);
     let _ = writeln!(text, "  \"icc_profile\": {},", outcome.icc_profile);
@@ -1780,7 +1850,7 @@ mod tests {
                 scale_with_weight: false,
                 record_every: 0,
                 partial_radius: None,
-                free_radius: 300.0,
+                free_radius: Some(300.0),
                 threads: 3,
             },
             subgradient: subgradient::Options {

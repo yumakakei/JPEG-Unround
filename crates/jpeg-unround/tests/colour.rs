@@ -129,8 +129,8 @@ fn within(tracked: &Tracked, computed: f64, original: f64) {
 fn the_round_trip_is_within_its_rounding() {
     let mut numbers = Numbers::new(62);
     let planes: Vec<f64> = (0..3 * 40).map(|_| numbers.uniform(-20.0, 280.0)).collect();
-    let rgb = colour::to_rgb(&planes, 1, 40).expect("planes");
-    let back = colour::to_ycbcr(&rgb, 1, 40).expect("a picture");
+    let rgb = colour::to_rgb(&planes, 1, 40, 8).expect("planes");
+    let back = colour::to_ycbcr(&rgb, 1, 40, 8).expect("a picture");
     for sample in 0..40 {
         let [luma, cb, cr] = [0, 1, 2].map(|channel| Tracked::exact(planes[channel * 40 + sample]));
         let [red, green, blue] = to_rgb(&luma, &cb, &cr);
@@ -143,7 +143,7 @@ fn the_round_trip_is_within_its_rounding() {
         }
     }
     let picture: Vec<f64> = (0..3 * 40).map(|_| numbers.uniform(-20.0, 280.0)).collect();
-    let again = colour::to_rgb(&colour::to_ycbcr(&picture, 1, 40).expect("a picture"), 1, 40).expect("planes");
+    let again = colour::to_rgb(&colour::to_ycbcr(&picture, 1, 40, 8).expect("a picture"), 1, 40, 8).expect("planes");
     for sample in 0..40 {
         let [red, green, blue] = [0, 1, 2].map(|channel| Tracked::exact(picture[3 * sample + channel]));
         let [luma, cb, cr] = to_ycbcr(&red, &green, &blue);
@@ -218,8 +218,8 @@ fn the_exact_conversions_are_inverses_and_the_constants_their_nearest_doubles() 
 
 #[test]
 fn the_shapes_are_checked() {
-    let error = colour::to_rgb(&[0.0; 10], 1, 4).expect_err("refused");
+    let error = colour::to_rgb(&[0.0; 10], 1, 4, 8).expect_err("refused");
     assert!(error.to_string().contains("planes"), "{error}");
-    let error = colour::to_ycbcr(&[0.0; 10], 1, 4).expect_err("refused");
+    let error = colour::to_ycbcr(&[0.0; 10], 1, 4, 8).expect_err("refused");
     assert!(error.to_string().contains("RGB picture"), "{error}");
 }
